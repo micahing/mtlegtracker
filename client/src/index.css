@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+/* Native modal drawer dialog rules per modern web dialog guidance */
+dialog.bill-drawer:modal {
+  margin: 0 0 0 auto;
+  max-height: 100dvh;
+  height: 100dvh;
+  max-width: min(680px, 100vw);
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: -12px 0 36px rgba(15, 23, 42, 0.18);
+  overscroll-behavior: contain;
+}
+
+dialog.bill-drawer[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.bill-drawer::backdrop {
+  background-color: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(2px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.sr-only-caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}

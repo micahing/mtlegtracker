@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Local data, SQLite databases, downloaded PDFs, and exported datasets
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.xlsx
+*.csv
+
+# Build outputs
+dist/
+client/dist/
+
+# Environment & local secrets
+.env
+.env.*
+
+# Local agent / planning artifacts
+.superpowers/
+docs/superpowers/
+
+# OS & logs
+.DS_Store
+*.log

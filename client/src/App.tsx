@@ -1,0 +1,331 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Droplets,
+  FileSpreadsheet,
+  RefreshCw,
+  SlidersHorizontal,
+} from 'lucide-react';
+import type { OverviewResponse, SyncStatusResponse } from '../../shared/types.js';
+import {
+  buildExportUrl,
+  fetchOverview,
+  fetchSyncStatus,
+  triggerRecategorize,
+  triggerSync,
+} from './api.js';
+import { OverviewTab } from './components/OverviewTab.js';
+import { CollectionsTab } from './components/CollectionsTab.js';
+import { OfficialTopicsTab } from './components/OfficialTopicsTab.js';
+import { BillTableView } from './components/BillTableView.js';
+import { ChangesTab } from './components/ChangesTab.js';
+import { BillDetailDrawer } from './components/BillDetailDrawer.js';
+
+export type ActiveTab = 'overview' | 'collections' | 'topics' | 'all' | 'changes';
+
+function formatTimestamp(iso: string | null | undefined): string {
+  if (!iso) return 'Never synced';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
+  const [overview, setOverview] = useState<OverviewResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [syncStatus, setSyncStatus] = useState<SyncStatusResponse | null>(null);
+  const [recatBusy, setRecatBusy] = useState(false);
+  const [bannerMessage, setBannerMessage] = useState<string | null>(null);
+  const [dataVersion, setDataVersion] = useState(0);
+
+  const [selectedCollection, setSelectedCollection] = useState<string>('western-mt-water');
+  const [collectionWesternOnly, setCollectionWesternOnly] = useState<boolean>(false);
+  const [collectionHasTextOnly, setCollectionHasTextOnly] = useState<boolean>(false);
+  const [selectedSubjects, setSelectedSubjects] = useState<string[]>([]);
+  const [allStageFilter, setAllStageFilter] = useState<string>('');
+  const [openBillId, setOpenBillId] = useState<number | null>(null);
+
+  const loadOverview = useCallback(async () => {
+    try {
+      setLoading(true);
+      const data = await fetchOverview();
+      setOverview(data);
+    } catch (err) {
+      setBannerMessage(err instanceof Error ? err.message : 'Failed to load overview');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadOverview();
+    void fetchSyncStatus().then(setSyncStatus).catch(() => {});
+  }, [loadOverview, dataVersion]);
+
+  const isSyncing = syncStatus?.state === 'running';
+
+  useEffect(() => {
+    if (!isSyncing) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const st = await fetchSyncStatus();
+        setSyncStatus(st);
+        if (st.state === 'completed') {
+          setDataVersion((v) => v + 1);
+          setBannerMessage(
+            `Sync completed (${st.latestRun?.billsFetched.toLocaleString() ?? 0} bills loaded).`,
+          );
+        } else if (st.state === 'failed') {
+          setBannerMessage(`Sync failed: ${st.errorMessage ?? 'Unknown error'}`);
+        }
+      } catch {
+        // Ignore transient poll hiccup
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isSyncing]);
+
+  async function handleRefreshSync() {
+    try {
+      setBannerMessage(null);
+      await triggerSync();
+      const st = await fetchSyncStatus();
+      setSyncStatus(st);
+    } catch (err) {
+      setBannerMessage(err instanceof Error ? err.message : 'Could not start sync');
+    }
+  }
+
+  async function handleRecategorize() {
+    try {
+      setRecatBusy(true);
+      setBannerMessage(null);
+      const res = await triggerRecategorize();
+      setDataVersion((v) => v + 1);
+      setBannerMessage(
+        `Re-evaluated rules across ${res.billsProcessed.toLocaleString()} bills (${res.categorizedCount.toLocaleString()} categorized).`,
+      );
+    } catch (err) {
+      setBannerMessage(err instanceof Error ? err.message : 'Recategorization failed');
+    } finally {
+      setRecatBusy(false);
+    }
+  }
+
+  const navItems: Array<{ id: ActiveTab; label: string }> = [
+    { id: 'overview', label: 'Overview' },
+    { id: 'collections', label: 'Collections' },
+    { id: 'topics', label: 'Official Topics (156)' },
+    { id: 'all', label: 'All Legislation' },
+    { id: 'changes', label: 'Morning Changes' },
+  ];
+
+  const availableStages = (overview?.stageBreakdown ?? []).map((s) => s.stage);
+  const categories = overview?.categories ?? [];
+  const progressPct =
+    syncStatus && syncStatus.totalPages > 0
+      ? Math.min(100, Math.round((syncStatus.pagesFetched / syncStatus.totalPages) * 100))
+      : 10;
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-sky-600 text-white shadow-xs">
+              <Droplets className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-base font-bold tracking-tight text-slate-900">MT Leg Tracker</h1>
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                  {overview?.session
+                    ? `${overview.session.legislatureOrdinal}th Legislature · 2027`
+                    : '2027 Session'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500">
+                Last synced: {formatTimestamp(overview?.latestSync?.completedAt)}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleRecategorize}
+              disabled={recatBusy || isSyncing}
+              title="Reload config/categories.json and re-run categorization locally"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              {recatBusy ? 'Re-running...' : 'Re-run Rules'}
+            </button>
+            <a
+              href={buildExportUrl('xlsx', {}, 'workbook')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+              Export Workbook
+            </a>
+            <button
+              type="button"
+              onClick={handleRefreshSync}
+              disabled={isSyncing}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-sky-700 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              {isSyncing ? 'Syncing...' : 'Refresh Data'}
+            </button>
+          </div>
+        </div>
+
+        <nav aria-label="Main views" className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 sm:px-6">
+          {navItems.map((item) => {
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => setActiveTab(item.id)}
+                className={`relative shrink-0 px-3.5 py-2.5 text-sm font-medium transition ${
+                  active
+                    ? 'text-sky-700 after:absolute after:inset-x-0 after:bottom-0 after:border-b-[3px] after:border-sky-600'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {isSyncing && (
+          <div className="border-t border-sky-100 bg-sky-50 px-4 py-2 text-xs text-sky-900 sm:px-6">
+            <div className="mx-auto flex max-w-7xl items-center justify-between gap-4">
+              <span className="font-medium">{syncStatus?.phase ?? 'Syncing from api-public.legmt.gov...'}</span>
+              <span className="tabular-nums text-sky-700">
+                {syncStatus?.billsFetched.toLocaleString() ?? 0} bills ({progressPct}%)
+              </span>
+            </div>
+            <div className="mx-auto mt-1.5 h-1.5 max-w-7xl overflow-hidden rounded-full bg-sky-200">
+              <div
+                className="h-full rounded-full bg-sky-600 transition-all duration-300"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+          </div>
+        )}
+      </header>
+
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        {bannerMessage && (
+          <div
+            role="status"
+            className="mb-4 flex items-center justify-between rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-700 shadow-xs"
+          >
+            <span>{bannerMessage}</span>
+            <button
+              type="button"
+              onClick={() => setBannerMessage(null)}
+              className="ml-4 font-medium text-slate-400 hover:text-slate-700"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {activeTab === 'overview' && (
+          <OverviewTab
+            overview={overview}
+            loading={loading}
+            syncRunning={isSyncing}
+            onStartSync={handleRefreshSync}
+            onSelectCollection={(catId, options) => {
+              setSelectedCollection(catId);
+              setCollectionWesternOnly(Boolean(options?.westernMtOnly));
+              setCollectionHasTextOnly(Boolean(options?.hasTextOnly));
+              setActiveTab('collections');
+            }}
+            onSelectSubject={(code) => {
+              setSelectedSubjects([code]);
+              setActiveTab('topics');
+            }}
+            onOpenAllBills={(stage) => {
+              setAllStageFilter(stage ?? '');
+              setActiveTab('all');
+            }}
+            onOpenChanges={() => setActiveTab('changes')}
+            onOpenBill={(id) => setOpenBillId(id)}
+          />
+        )}
+
+        {activeTab === 'collections' && (
+          <CollectionsTab
+            categories={categories}
+            selectedCategoryId={selectedCollection}
+            initialWesternMtOnly={collectionWesternOnly}
+            initialHasTextOnly={collectionHasTextOnly}
+            availableStages={availableStages}
+            dataVersion={dataVersion}
+            onSelectCategory={(id) => {
+              setSelectedCollection(id);
+              setCollectionWesternOnly(false);
+              setCollectionHasTextOnly(false);
+            }}
+            onOpenBill={(id) => setOpenBillId(id)}
+            onDataMutated={() => setDataVersion((v) => v + 1)}
+          />
+        )}
+
+        {activeTab === 'topics' && (
+          <OfficialTopicsTab
+            selectedSubjects={selectedSubjects}
+            availableStages={availableStages}
+            dataVersion={dataVersion}
+            onChangeSelectedSubjects={setSelectedSubjects}
+            onOpenBill={(id) => setOpenBillId(id)}
+            onDataMutated={() => setDataVersion((v) => v + 1)}
+          />
+        )}
+
+        {activeTab === 'all' && (
+          <BillTableView
+            title="All 2027 Session Legislation"
+            subtitle="Complete local copy of all bills and LC drafts pulled from api-public.legmt.gov."
+            initialStage={allStageFilter}
+            availableStages={availableStages}
+            dataVersion={dataVersion}
+            onOpenBill={(id) => setOpenBillId(id)}
+            onDataMutated={() => setDataVersion((v) => v + 1)}
+          />
+        )}
+
+        {activeTab === 'changes' && (
+          <ChangesTab
+            categories={categories}
+            dataVersion={dataVersion}
+            onOpenBill={(id) => setOpenBillId(id)}
+          />
+        )}
+      </main>
+
+      <BillDetailDrawer
+        billId={openBillId}
+        allCategories={categories}
+        onClose={() => setOpenBillId(null)}
+        onSelectSubject={(code) => {
+          setSelectedSubjects([code]);
+          setActiveTab('topics');
+        }}
+        onUpdated={() => setDataVersion((v) => v + 1)}
+      />
+    </div>
+  );
+}
