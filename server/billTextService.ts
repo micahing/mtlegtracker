@@ -4,7 +4,9 @@ import type { DatabaseSync } from 'node:sqlite';
 import { extractText } from 'unpdf';
 import type { MtLegClient, RawDocument } from './mtlegClient.js';
 
-const DEFAULT_PDF_DIR = path.resolve(process.cwd(), 'data/pdfs');
+const DEFAULT_PDF_DIR = process.env.MTLEG_PDF_DIR
+  ? path.resolve(process.env.MTLEG_PDF_DIR)
+  : path.resolve(process.cwd(), 'data/pdfs');
 
 export interface ExtractedPdf {
   text: string;

@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type { BillDetail, CategorySummary } from '../../../shared/types.js';
-import { fetchBillDetail, fetchBillTextNow, patchBillOverride } from '../api.js';
+import { IS_STATIC_MODE, fetchBillDetail, fetchBillTextNow, patchBillOverride } from '../api.js';
 
 interface BillDetailDrawerProps {
   billId: number | null;
@@ -237,7 +237,7 @@ export function BillDetailDrawer({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {detail && (
+          {detail && !IS_STATIC_MODE && (
             <button
               type="button"
               onClick={() => void applyOverride({ starred: !detail.starred })}
@@ -353,7 +353,7 @@ export function BillDetailDrawer({
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {detail.localPdfUrl && (
+                  {detail.localPdfUrl ? (
                     <a
                       href={detail.localPdfUrl}
                       target="_blank"
@@ -362,7 +362,16 @@ export function BillDetailDrawer({
                     >
                       Open Local PDF <ExternalLink className="h-3 w-3" />
                     </a>
-                  )}
+                  ) : detail.textDownloadUrl ? (
+                    <a
+                      href={detail.textDownloadUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-800"
+                    >
+                      Official PDF <ExternalLink className="h-3 w-3" />
+                    </a>
+                  ) : null}
                   {detail.textContent && (
                     <button
                       type="button"
@@ -373,7 +382,7 @@ export function BillDetailDrawer({
                       {copiedText ? 'Copied' : 'Copy'}
                     </button>
                   )}
-                  {detail.hasText && (
+                  {detail.hasText && !IS_STATIC_MODE && (
                     <button
                       type="button"
                       disabled={fetchingText}
@@ -409,7 +418,7 @@ export function BillDetailDrawer({
                       : detail.textContent}
                   </pre>
                 </div>
-              ) : detail.hasText ? (
+              ) : detail.hasText && !IS_STATIC_MODE ? (
                 <div className="mt-3 flex items-center justify-between rounded-lg border border-dashed border-emerald-200 bg-emerald-50/50 p-3 text-xs text-emerald-900">
                   <span>Drafted PDF is published on legmt.gov but not downloaded locally yet.</span>
                   <button
@@ -515,8 +524,9 @@ export function BillDetailDrawer({
               )}
             </div>
 
-            {/* Persistent User Curation */}
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+            {/* Persistent User Curation (local mode only) */}
+            {!IS_STATIC_MODE && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
                   Your Local Curation (Persists Across Refreshes)
@@ -577,7 +587,8 @@ export function BillDetailDrawer({
                   </button>
                 </div>
               </div>
-            </div>
+              </div>
+            )}
 
             {/* Status Timeline */}
             <div>

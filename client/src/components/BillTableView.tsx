@@ -15,7 +15,13 @@ import {
   X,
 } from 'lucide-react';
 import type { BillFilters, BillListItem, BillsResponse, CategoryTier } from '../../../shared/types.js';
-import { buildExportUrl, fetchBills, patchBillOverride } from '../api.js';
+import {
+  IS_STATIC_MODE,
+  buildExportUrl,
+  downloadStaticExport,
+  fetchBills,
+  patchBillOverride,
+} from '../api.js';
 
 interface BillTableViewProps {
   title: string;
@@ -269,15 +275,28 @@ export function BillTableView({
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
             Export view:
           </span>
-          {(['xlsx', 'csv', 'json'] as const).map((fmt) => (
-            <a
-              key={fmt}
-              href={buildExportUrl(fmt, activeFilters, 'filtered')}
-              className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium uppercase text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-800"
-            >
-              .{fmt}
-            </a>
-          ))}
+          {IS_STATIC_MODE ? (
+            (['csv', 'json'] as const).map((fmt) => (
+              <button
+                key={fmt}
+                type="button"
+                onClick={() => void downloadStaticExport(fmt, activeFilters)}
+                className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium uppercase text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-800"
+              >
+                .{fmt}
+              </button>
+            ))
+          ) : (
+            (['xlsx', 'csv', 'json'] as const).map((fmt) => (
+              <a
+                key={fmt}
+                href={buildExportUrl(fmt, activeFilters, 'filtered')}
+                className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium uppercase text-slate-700 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-800"
+              >
+                .{fmt}
+              </a>
+            ))
+          )}
         </div>
       </div>
 
@@ -408,22 +427,24 @@ export function BillTableView({
           Has Drafted Text
         </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            setStarredOnly((v) => !v);
-            setPage(1);
-          }}
-          aria-pressed={starredOnly}
-          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-            starredOnly
-              ? 'border-amber-500 bg-amber-50 text-amber-800'
-              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <Star className="h-3.5 w-3.5" aria-hidden="true" />
-          Starred
-        </button>
+        {!IS_STATIC_MODE && (
+          <button
+            type="button"
+            onClick={() => {
+              setStarredOnly((v) => !v);
+              setPage(1);
+            }}
+            aria-pressed={starredOnly}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+              starredOnly
+                ? 'border-amber-500 bg-amber-50 text-amber-800'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Star className="h-3.5 w-3.5" aria-hidden="true" />
+            Starred
+          </button>
+        )}
 
         <button
           type="button"
@@ -472,10 +493,12 @@ export function BillTableView({
           <caption className="sr-only-caption">{title}</caption>
           <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
             <tr>
-              <th scope="col" className="w-10 px-3 py-2.5 text-center">
-                <span className="sr-only-caption">Star</span>
-                ★
-              </th>
+              {!IS_STATIC_MODE && (
+                <th scope="col" className="w-10 px-3 py-2.5 text-center">
+                  <span className="sr-only-caption">Star</span>
+                  ★
+                </th>
+              )}
               <th scope="col" aria-sort={ariaSortFor('number')} className="w-28 p-0">
                 <button
                   type="button"
@@ -536,13 +559,19 @@ export function BillTableView({
           <tbody className="divide-y divide-slate-100">
             {loading && items.length === 0 ? (
               <tr>
-                <td colSpan={fixedCategory ? 7 : 6} className="px-4 py-12 text-center text-slate-400">
+                <td
+                  colSpan={(fixedCategory ? 7 : 6) - (IS_STATIC_MODE ? 1 : 0)}
+                  className="px-4 py-12 text-center text-slate-400"
+                >
                   Loading legislation...
                 </td>
               </tr>
             ) : items.length === 0 ? (
               <tr>
-                <td colSpan={fixedCategory ? 7 : 6} className="px-4 py-12 text-center text-slate-500">
+                <td
+                  colSpan={(fixedCategory ? 7 : 6) - (IS_STATIC_MODE ? 1 : 0)}
+                  className="px-4 py-12 text-center text-slate-500"
+                >
                   No bills match the current filters.
                 </td>
               </tr>
@@ -555,20 +584,22 @@ export function BillTableView({
                     onClick={() => onOpenBill(bill.id)}
                     className="cursor-pointer transition hover:bg-sky-50/40"
                   >
-                    <td className="px-3 py-3 text-center">
-                      <button
-                        type="button"
-                        aria-label={bill.starred ? `Unstar ${bill.displayNumber}` : `Star ${bill.displayNumber}`}
-                        onClick={(e) => handleToggleStar(bill, e)}
-                        className="rounded p-1 hover:bg-slate-100"
-                      >
-                        <Star
-                          className={`h-4 w-4 ${
-                            bill.starred ? 'fill-amber-400 text-amber-500' : 'text-slate-300 hover:text-amber-400'
-                          }`}
-                        />
-                      </button>
-                    </td>
+                    {!IS_STATIC_MODE && (
+                      <td className="px-3 py-3 text-center">
+                        <button
+                          type="button"
+                          aria-label={bill.starred ? `Unstar ${bill.displayNumber}` : `Star ${bill.displayNumber}`}
+                          onClick={(e) => handleToggleStar(bill, e)}
+                          className="rounded p-1 hover:bg-slate-100"
+                        >
+                          <Star
+                            className={`h-4 w-4 ${
+                              bill.starred ? 'fill-amber-400 text-amber-500' : 'text-slate-300 hover:text-amber-400'
+                            }`}
+                          />
+                        </button>
+                      </td>
+                    )}
                     <td className="px-3 py-3 align-top">
                       <div className="flex items-center gap-1.5">
                         <span className="font-mono font-semibold text-slate-900">{bill.displayNumber}</span>

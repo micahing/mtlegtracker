@@ -9,6 +9,17 @@ import type {
   SubjectSummary,
   SyncStatusResponse,
 } from '../../shared/types.js';
+import {
+  loadStaticBillDetail,
+  loadStaticCategories,
+  loadStaticOverview,
+  loadStaticSubjects,
+  queryStaticBills,
+  triggerStaticDownload,
+} from './staticClient.js';
+
+export const IS_STATIC_MODE =
+  typeof import.meta !== 'undefined' && import.meta.env?.VITE_STATIC_MODE === 'true';
 
 export function buildBillsQueryString(filters: BillFilters): string {
   const params = new URLSearchParams();
@@ -58,24 +69,33 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export function fetchOverview(): Promise<OverviewResponse> {
+  if (IS_STATIC_MODE) return loadStaticOverview();
   return fetchJson('/api/overview');
 }
 
 export function fetchCategories(): Promise<CategorySummary[]> {
+  if (IS_STATIC_MODE) return loadStaticCategories();
   return fetchJson('/api/categories');
 }
 
 export function fetchSubjects(): Promise<SubjectSummary[]> {
+  if (IS_STATIC_MODE) return loadStaticSubjects();
   return fetchJson('/api/subjects');
 }
 
 export function fetchBills(filters: BillFilters, signal?: AbortSignal): Promise<BillsResponse> {
+  if (IS_STATIC_MODE) return queryStaticBills(filters);
   const qs = buildBillsQueryString(filters);
   return fetchJson(qs ? `/api/bills?${qs}` : '/api/bills', signal ? { signal } : undefined);
 }
 
 export function fetchBillDetail(billId: number, signal?: AbortSignal): Promise<BillDetail> {
+  if (IS_STATIC_MODE) return loadStaticBillDetail(billId);
   return fetchJson(`/api/bills/${billId}`, signal ? { signal } : undefined);
+}
+
+export function downloadStaticExport(format: 'csv' | 'json', filters: BillFilters): Promise<void> {
+  return triggerStaticDownload(format, filters);
 }
 
 export function fetchBillTextNow(billId: number, refresh = false): Promise<BillDetail> {

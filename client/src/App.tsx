@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Droplets,
+  ExternalLink,
   FileSpreadsheet,
+  Globe,
   RefreshCw,
   SlidersHorizontal,
 } from 'lucide-react';
 import type { OverviewResponse, SyncStatusResponse } from '../../shared/types.js';
 import {
+  IS_STATIC_MODE,
   buildExportUrl,
   fetchOverview,
   fetchSyncStatus,
@@ -48,6 +51,7 @@ export default function App() {
   const [collectionHasTextOnly, setCollectionHasTextOnly] = useState<boolean>(false);
   const [selectedSubjects, setSelectedSubjects] = useState<string[]>([]);
   const [allStageFilter, setAllStageFilter] = useState<string>('');
+  const [allHasTextOnly, setAllHasTextOnly] = useState<boolean>(false);
   const [openBillId, setOpenBillId] = useState<number | null>(null);
 
   const loadOverview = useCallback(async () => {
@@ -64,7 +68,9 @@ export default function App() {
 
   useEffect(() => {
     void loadOverview();
-    void fetchSyncStatus().then(setSyncStatus).catch(() => {});
+    if (!IS_STATIC_MODE) {
+      void fetchSyncStatus().then(setSyncStatus).catch(() => {});
+    }
   }, [loadOverview, dataVersion]);
 
   const isSyncing = syncStatus?.state === 'running';
@@ -122,7 +128,7 @@ export default function App() {
     { id: 'collections', label: 'Collections' },
     { id: 'topics', label: 'Official Topics (156)' },
     { id: 'all', label: 'All Legislation' },
-    { id: 'changes', label: 'Morning Changes' },
+    ...(!IS_STATIC_MODE ? [{ id: 'changes' as const, label: 'Morning Changes' }] : []),
   ];
 
   const availableStages = (overview?.stageBreakdown ?? []).map((s) => s.stage);
@@ -156,32 +162,51 @@ export default function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleRecategorize}
-              disabled={recatBusy || isSyncing}
-              title="Reload config/categories.json and re-run categorization locally"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              {recatBusy ? 'Re-running...' : 'Re-run Rules'}
-            </button>
-            <a
-              href={buildExportUrl('xlsx', {}, 'workbook')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
-              Export Workbook
-            </a>
-            <button
-              type="button"
-              onClick={handleRefreshSync}
-              disabled={isSyncing}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-sky-700 disabled:opacity-60"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-              {isSyncing ? 'Syncing...' : 'Refresh Data'}
-            </button>
+            {IS_STATIC_MODE ? (
+              <>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-medium text-sky-800">
+                  <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                  Public Snapshot · Read-Only
+                </span>
+                <a
+                  href="https://github.com/micahing/mtlegtracker"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+                >
+                  GitHub <ExternalLink className="h-3 w-3" />
+                </a>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleRecategorize}
+                  disabled={recatBusy || isSyncing}
+                  title="Reload config/categories.json and re-run categorization locally"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  {recatBusy ? 'Re-running...' : 'Re-run Rules'}
+                </button>
+                <a
+                  href={buildExportUrl('xlsx', {}, 'workbook')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+                  Export Workbook
+                </a>
+                <button
+                  type="button"
+                  onClick={handleRefreshSync}
+                  disabled={isSyncing}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-sky-700 disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                  {isSyncing ? 'Syncing...' : 'Refresh Data'}
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -257,8 +282,9 @@ export default function App() {
               setSelectedSubjects([code]);
               setActiveTab('topics');
             }}
-            onOpenAllBills={(stage) => {
+            onOpenAllBills={(stage, hasTextOnly = false) => {
               setAllStageFilter(stage ?? '');
+              setAllHasTextOnly(hasTextOnly);
               setActiveTab('all');
             }}
             onOpenChanges={() => setActiveTab('changes')}
@@ -298,8 +324,9 @@ export default function App() {
         {activeTab === 'all' && (
           <BillTableView
             title="All 2027 Session Legislation"
-            subtitle="Complete local copy of all bills and LC drafts pulled from api-public.legmt.gov."
+            subtitle="Complete copy of all bills and LC drafts pulled from api-public.legmt.gov."
             initialStage={allStageFilter}
+            initialHasTextOnly={allHasTextOnly}
             availableStages={availableStages}
             dataVersion={dataVersion}
             onOpenBill={(id) => setOpenBillId(id)}
@@ -307,7 +334,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'changes' && (
+        {!IS_STATIC_MODE && activeTab === 'changes' && (
           <ChangesTab
             categories={categories}
             dataVersion={dataVersion}

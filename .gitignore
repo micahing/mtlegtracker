@@ -14,6 +14,7 @@ data/
 # Build outputs
 dist/
 client/dist/
+client/dist-pages/
 
 # Environment & local secrets
 .env

@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const DEFAULT_DB_PATH = path.resolve(process.cwd(), 'data/mtleg.db');
+const DEFAULT_DB_PATH = process.env.MTLEG_DB_PATH
+  ? path.resolve(process.env.MTLEG_DB_PATH)
+  : path.resolve(process.cwd(), 'data/mtleg.db');
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS sessions (
