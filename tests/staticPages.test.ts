@@ -8,7 +8,7 @@ import { SyncManager } from '../server/syncService.js';
 import { upsertBillOverride } from '../server/queryService.js';
 import type { MtLegClient, RawBill } from '../server/mtlegClient.js';
 import { buildStaticSnapshot } from '../server/buildStaticData.js';
-import { filterAndSortBills, buildClientCsv } from '../client/src/staticClient.js';
+import { filterAndSortBills, buildClientCsv, buildStaticDataUrl } from '../client/src/staticClient.js';
 import type { BillDetail, BillListItem, OverviewResponse } from '../shared/types.js';
 
 const config = loadCategoriesConfig();
@@ -191,6 +191,15 @@ describe('static GitHub Pages snapshot & client adapter', () => {
       const csv = buildClientCsv(waterWithText.items);
       expect(csv).toContain('"Protect ""Flathead"", ditch & water quality"');
       expect(csv.split('\r\n')[0]).toContain('Has Drafted Text');
+
+      // Cache-busting URL helper
+      expect(buildStaticDataUrl('overview.json', './', '1798567890')).toBe(
+        './data/overview.json?v=1798567890',
+      );
+      expect(buildStaticDataUrl('details/shard-5.json', '/mtlegtracker', '20261229')).toBe(
+        '/mtlegtracker/data/details/shard-5.json?v=20261229',
+      );
+      expect(buildStaticDataUrl('overview.json', './', '')).toBe('./data/overview.json');
     } finally {
       db.close();
       fs.rmSync(outDir, { recursive: true, force: true });

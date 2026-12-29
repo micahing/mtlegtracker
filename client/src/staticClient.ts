@@ -213,13 +213,25 @@ export function filterAndSortBills(allBills: BillListItem[], filters: BillFilter
 }
 
 // Browser static JSON fetch + in-memory cache
+export function buildStaticDataUrl(relPath: string, baseUrl = './', buildId?: string): string {
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+  const url = `${normalizedBase}data/${relPath}`;
+  if (buildId && buildId.trim().length > 0) {
+    return `${url}?v=${encodeURIComponent(buildId.trim())}`;
+  }
+  return url;
+}
+
 function dataUrl(relPath: string): string {
   const base =
     typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
       ? import.meta.env.BASE_URL
       : './';
-  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
-  return `${normalizedBase}data/${relPath}`;
+  const buildId =
+    typeof import.meta !== 'undefined' && typeof import.meta.env?.VITE_BUILD_ID === 'string'
+      ? import.meta.env.VITE_BUILD_ID
+      : '';
+  return buildStaticDataUrl(relPath, base, buildId);
 }
 
 let overviewPromise: Promise<OverviewResponse> | null = null;
