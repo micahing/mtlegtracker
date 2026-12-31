@@ -7,7 +7,12 @@ import {
   RefreshCw,
   SlidersHorizontal,
 } from 'lucide-react';
-import type { OverviewResponse, SyncStatusResponse } from '../../shared/types.js';
+import type {
+  CustomBillList,
+  OverviewResponse,
+  SavedFilterPreset,
+  SyncStatusResponse,
+} from '../../shared/types.js';
 import {
   parseViewStateFromSearchParams,
   serializeViewStateToSearchParams,
@@ -15,19 +20,28 @@ import {
 } from '../../shared/filterUrl.js';
 import {
   IS_STATIC_MODE,
+  addBillToBillList,
   buildExportUrl,
+  createBillList,
+  fetchCustomLists,
   fetchOverview,
+  fetchSavedFilters,
   fetchSyncStatus,
+  removeBillFromBillList,
+  removeBillList,
+  removeSavedFilter,
+  saveFilterPreset,
   triggerRecategorize,
   triggerSync,
 } from './api.js';
-import { OverviewTab } from './components/OverviewTab.js';
+import { OverviewTab, type OpenAllBillsOptions } from './components/OverviewTab.js';
 import { CollectionsTab } from './components/CollectionsTab.js';
 import { OfficialTopicsTab } from './components/OfficialTopicsTab.js';
-import { BillTableView } from './components/BillTableView.js';
+import { BillTableView, type SavedViewsProps } from './components/BillTableView.js';
 import { ChangesTab } from './components/ChangesTab.js';
 import { BillDetailDrawer } from './components/BillDetailDrawer.js';
 import { GlobalQuickSearch } from './components/GlobalQuickSearch.js';
+import { ThemeToggle } from './components/ThemeToggle.js';
 
 export type ActiveTab = 'overview' | 'collections' | 'topics' | 'all' | 'changes';
 
@@ -71,15 +85,82 @@ export default function App() {
   );
   const [allStageFilter, setAllStageFilter] = useState<string>('');
   const [allHasTextOnly, setAllHasTextOnly] = useState<boolean>(false);
+  const [allIntroducedOnly, setAllIntroducedOnly] = useState<boolean>(false);
+  const [allFiscalNoteOnly, setAllFiscalNoteOnly] = useState<boolean>(false);
   const [allQuery, setAllQuery] = useState<string>('');
   const [allQuerySeq, setAllQuerySeq] = useState<number>(0);
   const [openBillId, setOpenBillId] = useState<number | null>(null);
   const [openBillSearchQuery, setOpenBillSearchQuery] = useState<string>('');
 
+  const [savedFilters, setSavedFilters] = useState<SavedFilterPreset[]>([]);
+  const [customLists, setCustomLists] = useState<CustomBillList[]>([]);
+  const [appliedPreset, setAppliedPreset] = useState<{
+    preset: SavedFilterPreset;
+    seq: number;
+  } | null>(null);
+
+  const loadSavedViews = useCallback(async () => {
+    try {
+      const [sf, cl] = await Promise.all([fetchSavedFilters(), fetchCustomLists()]);
+      setSavedFilters(sf);
+      setCustomLists(cl);
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSavedViews();
+  }, [loadSavedViews]);
+
   function navigateTab(next: ActiveTab) {
     setInitialUrlState(null);
     setActiveTab(next);
   }
+
+  function handleOpenAllBills(options?: OpenAllBillsOptions) {
+    setAllStageFilter(options?.stage ?? '');
+    setAllHasTextOnly(Boolean(options?.hasTextOnly));
+    setAllIntroducedOnly(Boolean(options?.introducedOnly));
+    setAllFiscalNoteOnly(Boolean(options?.fiscalNoteOnly));
+    setAllQuery('');
+    navigateTab('all');
+  }
+
+  const savedViewsProps: SavedViewsProps = {
+    savedFilters,
+    customLists,
+    onSaveFilter: async (name, state) => {
+      const created = await saveFilterPreset(name, state as Record<string, unknown>);
+      setSavedFilters((prev) => [created, ...prev]);
+      setBannerMessage(`Saved filter preset "${created.name}".`);
+    },
+    onApplySavedFilter: (preset) => {
+      const f = preset.filters as UrlViewState;
+      if (f.tab === 'collections' && f.collection) {
+        setSelectedCollection(f.collection);
+        navigateTab('collections');
+      } else if (f.tab === 'topics') {
+        if (f.subjects) setSelectedSubjects(f.subjects);
+        navigateTab('topics');
+      } else {
+        navigateTab('all');
+      }
+      setAppliedPreset((prev) => ({ preset, seq: (prev?.seq ?? 0) + 1 }));
+    },
+    onDeleteSavedFilter: async (id) => {
+      await removeSavedFilter(id);
+      setSavedFilters((prev) => prev.filter((item) => item.id !== id));
+    },
+    onCreateList: async (name) => {
+      const created = await createBillList(name);
+      setCustomLists((prev) => [created, ...prev]);
+    },
+    onDeleteList: async (id) => {
+      await removeBillList(id);
+      setCustomLists((prev) => prev.filter((l) => l.id !== id));
+    },
+  };
 
   function openBillWithQuery(id: number, q?: string) {
     setOpenBillId(id);
@@ -205,7 +286,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="order-3 w-full md:order-2 md:flex-1 md:px-2 lg:max-w-md">
+          <div className="order-3 w-full md:order-2 md:flex-1 md:px-2 lg:max-w-md no-print">
             <GlobalQuickSearch
               onOpenBill={(id, q) => openBillWithQuery(id, q)}
               onSubmitSearch={(q) => {
@@ -213,12 +294,15 @@ export default function App() {
                 setAllQuerySeq((s) => s + 1);
                 setAllStageFilter('');
                 setAllHasTextOnly(false);
+                setAllIntroducedOnly(false);
+                setAllFiscalNoteOnly(false);
                 navigateTab('all');
               }}
             />
           </div>
 
-          <div className="order-2 flex flex-wrap items-center gap-2 md:order-3">
+          <div className="order-2 flex flex-wrap items-center gap-2 md:order-3 no-print">
+            <ThemeToggle />
             {IS_STATIC_MODE ? (
               <>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-medium text-sky-800">
@@ -339,11 +423,7 @@ export default function App() {
               setSelectedSubjects([code]);
               navigateTab('topics');
             }}
-            onOpenAllBills={(stage, hasTextOnly = false) => {
-              setAllStageFilter(stage ?? '');
-              setAllHasTextOnly(hasTextOnly);
-              navigateTab('all');
-            }}
+            onOpenAllBills={handleOpenAllBills}
             onOpenChanges={() => navigateTab('changes')}
             onOpenBill={(id) => openBillWithQuery(id)}
           />
@@ -356,6 +436,8 @@ export default function App() {
             initialWesternMtOnly={collectionWesternOnly}
             initialHasTextOnly={collectionHasTextOnly}
             initialUrlState={initialUrlState}
+            appliedPreset={appliedPreset}
+            savedViews={savedViewsProps}
             availableStages={availableStages}
             dataVersion={dataVersion}
             onSelectCategory={(id) => {
@@ -372,6 +454,8 @@ export default function App() {
           <OfficialTopicsTab
             selectedSubjects={selectedSubjects}
             initialUrlState={initialUrlState}
+            appliedPreset={appliedPreset}
+            savedViews={savedViewsProps}
             availableStages={availableStages}
             dataVersion={dataVersion}
             onChangeSelectedSubjects={setSelectedSubjects}
@@ -387,9 +471,13 @@ export default function App() {
             subtitle="Complete copy of all bills and LC drafts pulled from api-public.legmt.gov."
             initialStage={allStageFilter}
             initialHasTextOnly={allHasTextOnly}
+            initialIntroducedOnly={allIntroducedOnly}
+            initialFiscalNoteOnly={allFiscalNoteOnly}
             initialQuery={allQuery}
             initialQuerySeq={allQuerySeq}
             initialUrlState={initialUrlState}
+            appliedPreset={appliedPreset}
+            savedViews={savedViewsProps}
             availableStages={availableStages}
             dataVersion={dataVersion}
             onOpenBill={(id, q) => openBillWithQuery(id, q)}
@@ -410,6 +498,18 @@ export default function App() {
         billId={openBillId}
         initialSearchQuery={openBillSearchQuery}
         allCategories={categories}
+        customLists={customLists}
+        onToggleBillInList={async (listId, billId, currentlyIn) => {
+          const updated = currentlyIn
+            ? await removeBillFromBillList(listId, billId)
+            : await addBillToBillList(listId, billId);
+          setCustomLists((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+        }}
+        onCreateListWithBill={async (name, billId) => {
+          const created = await createBillList(name);
+          const updated = await addBillToBillList(created.id, billId);
+          setCustomLists((prev) => [updated, ...prev]);
+        }}
         onClose={() => setOpenBillId(null)}
         onSelectSubject={(code) => {
           setSelectedSubjects([code]);

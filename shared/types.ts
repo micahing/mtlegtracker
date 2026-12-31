@@ -150,6 +150,7 @@ export interface BillFilters {
   committeeIds?: number[];
   sponsorIds?: number[];
   carrierIds?: number[];
+  billIds?: number[];
   starredOnly?: boolean;
   changedWindow?: '24h' | '7d' | 'all' | string;
   q?: string;
@@ -310,6 +311,9 @@ export interface OverviewResponse {
     introducedCount: number;
     draftCount: number;
     hasTextCount: number;
+    inCommitteeCount: number;
+    fiscalNoteCount: number;
+    legalNoteCount: number;
     westernMtWaterCount: number;
     westernMtWaterRegionalCount: number;
     westernMtWaterWithTextCount: number;
@@ -323,4 +327,20 @@ export interface OverviewResponse {
   stageBreakdown: Array<{ stage: string; count: number }>;
   chamberPartyBreakdown: Array<{ chamber: string; party: string; count: number }>;
   recentChanges: ChangeItem[];
+}
+
+export interface SavedFilterPreset {
+  id: string;
+  name: string;
+  filters: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface CustomBillList {
+  id: string;
+  name: string;
+  description: string;
+  billIds: number[];
+  createdAt: string;
+  updatedAt: string;
 }

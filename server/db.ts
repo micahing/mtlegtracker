@@ -161,6 +161,28 @@ CREATE TABLE IF NOT EXISTS bill_changes (
   detected_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS saved_filters (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS custom_lists (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS custom_list_bills (
+  list_id TEXT NOT NULL,
+  bill_id INTEGER NOT NULL,
+  added_at TEXT NOT NULL,
+  PRIMARY KEY (list_id, bill_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_bills_session ON bills(session_id);
 CREATE INDEX IF NOT EXISTS idx_bills_western ON bills(is_western_mt_signal);
 CREATE INDEX IF NOT EXISTS idx_bills_stage ON bills(latest_progress_category);

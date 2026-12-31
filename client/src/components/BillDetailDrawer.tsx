@@ -5,14 +5,16 @@ import {
   ExternalLink,
   FileText,
   GraduationCap,
+  ListChecks,
   MapPin,
+  Plus,
   RefreshCw,
   Save,
   Search,
   Star,
   X,
 } from 'lucide-react';
-import type { BillDetail, CategorySummary } from '../../../shared/types.js';
+import type { BillDetail, CategorySummary, CustomBillList } from '../../../shared/types.js';
 import { parseSearchQuery } from '../../../shared/searchQuery.js';
 import { IS_STATIC_MODE, fetchBillDetail, fetchBillTextNow, patchBillOverride } from '../api.js';
 import { HighlightText } from './HighlightText.js';
@@ -21,6 +23,9 @@ interface BillDetailDrawerProps {
   billId: number | null;
   initialSearchQuery?: string;
   allCategories: CategorySummary[];
+  customLists: CustomBillList[];
+  onToggleBillInList: (listId: string, billId: number, currentlyIn: boolean) => Promise<void>;
+  onCreateListWithBill: (name: string, billId: number) => Promise<void>;
   onClose: () => void;
   onSelectSubject: (code: string) => void;
   onUpdated: () => void;
@@ -30,6 +35,9 @@ export function BillDetailDrawer({
   billId,
   initialSearchQuery = '',
   allCategories,
+  customLists,
+  onToggleBillInList,
+  onCreateListWithBill,
   onClose,
   onSelectSubject,
   onUpdated,
@@ -46,6 +54,8 @@ export function BillDetailDrawer({
   const [textQuery, setTextQuery] = useState('');
   const [filterLinesOnly, setFilterLinesOnly] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
+  const [newListName, setNewListName] = useState('');
+  const [listBusy, setListBusy] = useState(false);
 
   // Sync native <dialog> modal open/close state + Safari closedby fallback
   useEffect(() => {
@@ -551,6 +561,84 @@ export function BillDetailDrawer({
                   ))}
                 </div>
               )}
+            </div>
+
+            {/* Custom Bill Lists (works locally AND in browser storage on GitHub Pages) */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <ListChecks className="h-4 w-4 text-sky-600" aria-hidden="true" />
+                  <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    Custom Bill Lists
+                  </h2>
+                </div>
+                {IS_STATIC_MODE && (
+                  <span className="text-[10px] text-slate-500">Saved in this browser</span>
+                )}
+              </div>
+
+              {customLists.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {customLists.map((list) => {
+                    const included = list.billIds.includes(detail.id);
+                    return (
+                      <button
+                        key={list.id}
+                        type="button"
+                        disabled={listBusy}
+                        onClick={async () => {
+                          setListBusy(true);
+                          try {
+                            await onToggleBillInList(list.id, detail.id, included);
+                          } finally {
+                            setListBusy(false);
+                          }
+                        }}
+                        className={`rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+                          included
+                            ? 'border-purple-500 bg-purple-600 text-white hover:bg-purple-700'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {included ? '✓ ' : '+ '}
+                        {list.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const clean = newListName.trim();
+                  if (!clean || listBusy) return;
+                  setListBusy(true);
+                  try {
+                    await onCreateListWithBill(clean, detail.id);
+                    setNewListName('');
+                  } finally {
+                    setListBusy(false);
+                  }
+                }}
+                className="mt-2.5 flex gap-1.5"
+              >
+                <input
+                  type="text"
+                  value={newListName}
+                  onChange={(e) => setNewListName(e.target.value)}
+                  placeholder="Create new list & add this bill..."
+                  aria-label="Create new custom bill list"
+                  className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-sky-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={!newListName.trim() || listBusy}
+                  className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-40"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add
+                </button>
+              </form>
             </div>
 
             {/* Persistent User Curation (local mode only) */}

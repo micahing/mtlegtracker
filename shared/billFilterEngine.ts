@@ -123,6 +123,10 @@ export function filterAndFacetBills(
   const committeeSet = new Set((filters.committeeIds ?? []).filter((n) => Number.isInteger(n) && n > 0));
   const sponsorSet = new Set((filters.sponsorIds ?? []).filter((n) => Number.isInteger(n) && n > 0));
   const carrierSet = new Set((filters.carrierIds ?? []).filter((n) => Number.isInteger(n) && n > 0));
+  const billIdFilterSet =
+    filters.billIds !== undefined
+      ? new Set(filters.billIds.filter((n) => Number.isInteger(n) && n > 0))
+      : null;
   const subjCodes = (filters.subjects ?? []).map((s) => s.trim().toUpperCase()).filter(Boolean);
   const subjectMode = filters.subjectMode === 'all' ? 'all' : 'any';
 
@@ -151,6 +155,8 @@ export function filterAndFacetBills(
     } else if (filters.tier) {
       if (!bill.categories.some((c) => c.tier === filters.tier)) continue;
     }
+
+    if (billIdFilterSet && !billIdFilterSet.has(bill.id)) continue;
 
     if (filters.westernMtOnly && !bill.isWesternMtSignal) continue;
     if (filters.musUmOnly && !bill.isMusUmSignal) continue;

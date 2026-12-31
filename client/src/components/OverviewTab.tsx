@@ -9,18 +9,26 @@ import {
   YAxis,
 } from 'recharts';
 import {
-  Activity,
   ArrowRight,
   Download,
   Droplets,
+  FileCheck2,
   FileSpreadsheet,
   FileText,
-  GraduationCap,
-  MapPin,
+  Landmark,
   RefreshCw,
+  Scale,
 } from 'lucide-react';
 import type { OverviewResponse } from '../../../shared/types.js';
 import { IS_STATIC_MODE, buildExportUrl, downloadStaticExport } from '../api.js';
+import { useTheme } from '../theme.js';
+
+export interface OpenAllBillsOptions {
+  stage?: string;
+  hasTextOnly?: boolean;
+  introducedOnly?: boolean;
+  fiscalNoteOnly?: boolean;
+}
 
 interface OverviewTabProps {
   overview: OverviewResponse | null;
@@ -29,7 +37,7 @@ interface OverviewTabProps {
   onStartSync: () => void;
   onSelectCollection: (categoryId: string, options?: { westernMtOnly?: boolean; hasTextOnly?: boolean }) => void;
   onSelectSubject: (subjectCode: string) => void;
-  onOpenAllBills: (stage?: string, hasTextOnly?: boolean) => void;
+  onOpenAllBills: (options?: OpenAllBillsOptions) => void;
   onOpenChanges: () => void;
   onOpenBill: (billId: number) => void;
 }
@@ -39,6 +47,12 @@ function formatShortDate(iso: string | null): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
   return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+function formatPct(part: number, total: number): string {
+  if (total <= 0) return '0%';
+  const pct = (part / total) * 100;
+  return pct > 0 && pct < 1 ? '<1%' : `${Math.round(pct)}%`;
 }
 
 export function OverviewTab({
@@ -52,6 +66,30 @@ export function OverviewTab({
   onOpenChanges,
   onOpenBill,
 }: OverviewTabProps) {
+  const { effectiveTheme } = useTheme();
+  const isDark = effectiveTheme === 'dark';
+
+  const gridStroke = isDark ? '#1e293b' : '#e2e8f0';
+  const axisTickColor = isDark ? '#94a3b8' : '#64748b';
+  const axisLabelColor = isDark ? '#cbd5e1' : '#334155';
+  const tooltipStyle = isDark
+    ? {
+        borderRadius: 8,
+        backgroundColor: '#0f172a',
+        borderColor: '#334155',
+        color: '#f1f5f9',
+        fontSize: 12,
+      }
+    : {
+        borderRadius: 8,
+        backgroundColor: '#ffffff',
+        borderColor: '#cbd5e1',
+        color: '#0f172a',
+        fontSize: 12,
+      };
+  const stageBarFill = isDark ? '#38bdf8' : '#0f172a';
+  const topicBarFill = isDark ? '#0ea5e9' : '#0284c7';
+
   if (loading && !overview) {
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-12 text-center text-slate-500">
@@ -95,8 +133,8 @@ export function OverviewTab({
 
   return (
     <div className="space-y-6">
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      {/* High-Level Session KPI Cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <button
           type="button"
           onClick={() => onOpenAllBills()}
@@ -104,101 +142,67 @@ export function OverviewTab({
         >
           <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wide text-slate-500">
             <span>Total Legislation</span>
-            <FileText className="h-4 w-4 text-slate-400 group-hover:text-slate-600" />
+            <Landmark className="h-4 w-4 text-slate-400 group-hover:text-slate-600" />
           </div>
-          <div className="mt-2 text-3xl font-bold text-slate-900">{kpis.totalBills.toLocaleString()}</div>
+          <div className="mt-2 text-3xl font-bold tabular-nums text-slate-900">
+            {kpis.totalBills.toLocaleString()}
+          </div>
           <div className="mt-1 text-xs text-slate-500">
-            {kpis.introducedCount.toLocaleString()} introduced · {kpis.hasTextCount.toLocaleString()} with text
-          </div>
-        </button>
-
-        <div className="flex flex-col justify-between rounded-xl border border-sky-200 bg-sky-50/40 p-5 text-left shadow-xs transition hover:border-sky-300 hover:bg-sky-50/70">
-          <button
-            type="button"
-            onClick={() => onSelectCollection('western-mt-water')}
-            className="w-full text-left"
-          >
-            <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wide text-sky-700">
-              <span>Western MT Water</span>
-              <Droplets className="h-4 w-4 text-sky-600" />
-            </div>
-            <div className="mt-2 text-3xl font-bold text-sky-950">{kpis.westernMtWaterCount.toLocaleString()}</div>
-          </button>
-          <div className="mt-1 flex items-center justify-between gap-2 text-xs text-sky-700">
-            <span>Direct &amp; indirect</span>
-            <button
-              type="button"
-              onClick={() => onSelectCollection('western-mt-water', { hasTextOnly: true })}
-              className="rounded bg-sky-100 px-1.5 py-0.5 font-semibold text-sky-900 hover:bg-sky-200"
-            >
-              {kpis.westernMtWaterWithTextCount.toLocaleString()} w/ text →
-            </button>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => onSelectCollection('western-mt-water', { westernMtOnly: true })}
-          className="group rounded-xl border border-teal-200 bg-teal-50/40 p-5 text-left shadow-xs transition hover:border-teal-300 hover:bg-teal-50/70"
-        >
-          <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wide text-teal-700">
-            <span>Water + W. MT Signal</span>
-            <MapPin className="h-4 w-4 text-teal-600" />
-          </div>
-          <div className="mt-2 text-3xl font-bold text-teal-950">
-            {kpis.westernMtWaterRegionalCount.toLocaleString()}
-          </div>
-          <div className="mt-1 text-xs text-teal-700">
-            Of {kpis.westernMtSignalTotal.toLocaleString()} total W. MT signal bills
+            {kpis.introducedCount.toLocaleString()} introduced · {kpis.draftCount.toLocaleString()} LC drafts
           </div>
         </button>
 
         <button
           type="button"
-          onClick={() => onSelectCollection('mus-university-of-montana')}
-          className="group rounded-xl border border-rose-200 bg-rose-50/40 p-5 text-left shadow-xs transition hover:border-rose-300 hover:bg-rose-50/70"
+          onClick={() => onOpenAllBills({ introducedOnly: true })}
+          className="group rounded-xl border border-sky-200 bg-sky-50/40 p-5 text-left shadow-xs transition hover:border-sky-300 hover:bg-sky-50/70"
         >
-          <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wide text-rose-800">
-            <span>MUS / Univ. of MT</span>
-            <GraduationCap className="h-4 w-4 text-rose-700" />
+          <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wide text-sky-700">
+            <span>Introduced Bills</span>
+            <FileCheck2 className="h-4 w-4 text-sky-600" />
           </div>
-          <div className="mt-2 text-3xl font-bold text-rose-950">{kpis.musUmCount.toLocaleString()}</div>
-          <div className="mt-1 text-xs text-rose-800">Higher ed, Regents, UM &amp; MUS impact</div>
+          <div className="mt-2 text-3xl font-bold tabular-nums text-sky-950">
+            {kpis.introducedCount.toLocaleString()}
+          </div>
+          <div className="mt-1 text-xs text-sky-700">
+            {formatPct(kpis.introducedCount, kpis.totalBills)} of session ·{' '}
+            {kpis.inCommitteeCount.toLocaleString()} in committee
+          </div>
         </button>
 
-        {IS_STATIC_MODE ? (
-          <button
-            type="button"
-            onClick={() => onOpenAllBills(undefined, true)}
-            className="group rounded-xl border border-emerald-200 bg-emerald-50/40 p-5 text-left shadow-xs transition hover:border-emerald-300 hover:bg-emerald-50/70"
-          >
-            <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wide text-emerald-800">
-              <span>With Drafted Text</span>
-              <FileText className="h-4 w-4 text-emerald-700" />
-            </div>
-            <div className="mt-2 text-3xl font-bold text-emerald-950">
-              {kpis.hasTextCount.toLocaleString()}
-            </div>
-            <div className="mt-1 text-xs text-emerald-800">
-              Readable bill &amp; LC draft PDFs
-            </div>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onOpenChanges}
-            className="group rounded-xl border border-amber-200 bg-amber-50/40 p-5 text-left shadow-xs transition hover:border-amber-300 hover:bg-amber-50/70"
-          >
-            <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wide text-amber-800">
-              <span>Changed (Last 24h)</span>
-              <Activity className="h-4 w-4 text-amber-600" />
-            </div>
-            <div className="mt-2 text-3xl font-bold text-amber-950">{kpis.changesLast24h.toLocaleString()}</div>
-            <div className="mt-1 text-xs text-amber-800">
-              {kpis.starredCount > 0 ? `${kpis.starredCount} starred on watchlist` : 'Track daily morning diffs'}
-            </div>
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => onOpenAllBills({ hasTextOnly: true })}
+          className="group rounded-xl border border-emerald-200 bg-emerald-50/40 p-5 text-left shadow-xs transition hover:border-emerald-300 hover:bg-emerald-50/70"
+        >
+          <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wide text-emerald-800">
+            <span>With Drafted Text</span>
+            <FileText className="h-4 w-4 text-emerald-700" />
+          </div>
+          <div className="mt-2 text-3xl font-bold tabular-nums text-emerald-950">
+            {kpis.hasTextCount.toLocaleString()}
+          </div>
+          <div className="mt-1 text-xs text-emerald-800">
+            {formatPct(kpis.hasTextCount, kpis.totalBills)} of session · full-text searchable
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onOpenAllBills({ fiscalNoteOnly: true })}
+          className="group rounded-xl border border-amber-200 bg-amber-50/40 p-5 text-left shadow-xs transition hover:border-amber-300 hover:bg-amber-50/70"
+        >
+          <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wide text-amber-800">
+            <span>Fiscal &amp; Legal Notes</span>
+            <Scale className="h-4 w-4 text-amber-600" />
+          </div>
+          <div className="mt-2 text-3xl font-bold tabular-nums text-amber-950">
+            {kpis.fiscalNoteCount.toLocaleString()}
+          </div>
+          <div className="mt-1 text-xs text-amber-800">
+            Fiscal notes · {kpis.legalNoteCount.toLocaleString()} legal reviews
+          </div>
+        </button>
       </div>
 
       {/* Primary Charts Row */}
@@ -217,16 +221,16 @@ export function OverviewTab({
                 layout="vertical"
                 margin={{ top: 4, right: 20, bottom: 4, left: 10 }}
               >
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
-                <XAxis type="number" tick={{ fontSize: 12, fill: '#64748b' }} />
+                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} horizontal={false} />
+                <XAxis type="number" tick={{ fontSize: 12, fill: axisTickColor }} />
                 <YAxis
                   type="category"
                   dataKey="name"
                   width={175}
-                  tick={{ fontSize: 12, fill: '#334155' }}
+                  tick={{ fontSize: 12, fill: axisLabelColor }}
                 />
                 <Tooltip
-                  contentStyle={{ borderRadius: 8, borderColor: '#cbd5e1', fontSize: 12 }}
+                  contentStyle={tooltipStyle}
                   formatter={(value: number, name: string) => [
                     value.toLocaleString(),
                     name === 'westernMtSignal' ? 'W. MT Signal' : 'Total Bills',
@@ -264,23 +268,23 @@ export function OverviewTab({
                 layout="vertical"
                 margin={{ top: 4, right: 20, bottom: 4, left: 10 }}
               >
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
-                <XAxis type="number" tick={{ fontSize: 12, fill: '#64748b' }} />
+                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} horizontal={false} />
+                <XAxis type="number" tick={{ fontSize: 12, fill: axisTickColor }} />
                 <YAxis
                   type="category"
                   dataKey="stage"
                   width={185}
-                  tick={{ fontSize: 11, fill: '#334155' }}
+                  tick={{ fontSize: 11, fill: axisLabelColor }}
                 />
-                <Tooltip contentStyle={{ borderRadius: 8, borderColor: '#cbd5e1', fontSize: 12 }} />
+                <Tooltip contentStyle={tooltipStyle} />
                 <Bar
                   dataKey="count"
                   name="Bills"
-                  fill="#0f172a"
+                  fill={stageBarFill}
                   radius={[0, 4, 4, 0]}
                   className="cursor-pointer"
                   onClick={(entry) => {
-                    if (entry?.stage) onOpenAllBills(String(entry.stage));
+                    if (entry?.stage) onOpenAllBills({ stage: String(entry.stage) });
                   }}
                 />
               </BarChart>
@@ -307,19 +311,19 @@ export function OverviewTab({
                 layout="vertical"
                 margin={{ top: 4, right: 20, bottom: 4, left: 10 }}
               >
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
-                <XAxis type="number" tick={{ fontSize: 12, fill: '#64748b' }} />
+                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} horizontal={false} />
+                <XAxis type="number" tick={{ fontSize: 12, fill: axisTickColor }} />
                 <YAxis
                   type="category"
                   dataKey="description"
                   width={180}
-                  tick={{ fontSize: 11, fill: '#334155' }}
+                  tick={{ fontSize: 11, fill: axisLabelColor }}
                 />
-                <Tooltip contentStyle={{ borderRadius: 8, borderColor: '#cbd5e1', fontSize: 12 }} />
+                <Tooltip contentStyle={tooltipStyle} />
                 <Bar
                   dataKey="total"
                   name="Bills"
-                  fill="#0284c7"
+                  fill={topicBarFill}
                   radius={[0, 4, 4, 0]}
                   className="cursor-pointer"
                   onClick={(entry) => {
@@ -339,7 +343,9 @@ export function OverviewTab({
               {Object.entries(partyTotals).map(([label, count]) => (
                 <div key={label} className="rounded-lg border border-slate-100 bg-slate-50 p-3">
                   <div className="text-xs font-medium text-slate-500">{label}</div>
-                  <div className="mt-1 text-xl font-bold text-slate-900">{count.toLocaleString()}</div>
+                  <div className="mt-1 text-xl font-bold tabular-nums text-slate-900">
+                    {count.toLocaleString()}
+                  </div>
                 </div>
               ))}
             </div>
@@ -351,7 +357,7 @@ export function OverviewTab({
               <div>
                 <h2 className="text-base font-semibold text-slate-900">About This Public Snapshot</h2>
                 <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                  This read-only demo is refreshed automatically from the official public{' '}
+                  This read-only snapshot is refreshed from the official public{' '}
                   <a
                     href="https://www.legmt.gov/reference/api/"
                     target="_blank"
@@ -360,11 +366,12 @@ export function OverviewTab({
                   >
                     Montana Legislature REST API
                   </a>
-                  . Browse curated collections, slice all 156 official topics, inspect drafted bill text, or export
-                  any filtered view to CSV/JSON.
+                  . Use quick search, granular filters, saved views, custom watchlists, drafted bill text search,
+                  and CSV/JSON exports right in your browser.
                 </p>
                 <p className="mt-2 text-xs leading-relaxed text-slate-500">
-                  Want private stars, personal notes, morning diff tracking, or full 7-sheet Excel exports? Run{' '}
+                  Want local SQLite persistence, personal bill notes, morning diff tracking, or full 7-sheet
+                  Excel exports? Run{' '}
                   <a
                     href="https://github.com/micahing/mtlegtracker"
                     target="_blank"
@@ -398,7 +405,14 @@ export function OverviewTab({
           ) : (
             <section className="flex flex-1 flex-col rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-base font-semibold text-slate-900">Latest Morning Changes (24h)</h2>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Latest Morning Changes (24h){' '}
+                  {kpis.changesLast24h > 0 && (
+                    <span className="ml-1.5 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                      {kpis.changesLast24h}
+                    </span>
+                  )}
+                </h2>
                 <button
                   type="button"
                   onClick={onOpenChanges}

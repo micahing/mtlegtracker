@@ -136,6 +136,43 @@ describe('Express REST API', () => {
       const musEmpty = (await musEmptyRes.json()) as { total: number };
       expect(musEmpty.total).toBe(0);
 
+      // Saved filters & custom lists API round-trip
+      const sfCreate = await fetch(`${baseUrl}/api/saved-filters`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Water Bills', filters: { tab: 'all', westernMtOnly: true } }),
+      });
+      expect(sfCreate.status).toBe(201);
+      const createdPreset = (await sfCreate.json()) as { id: string; name: string };
+      expect(createdPreset.name).toBe('Water Bills');
+
+      const sfList = (await (await fetch(`${baseUrl}/api/saved-filters`)).json()) as Array<{ id: string }>;
+      expect(sfList).toHaveLength(1);
+      expect((await fetch(`${baseUrl}/api/saved-filters/${createdPreset.id}`, { method: 'DELETE' })).status).toBe(204);
+
+      const listCreate = await fetch(`${baseUrl}/api/lists`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'My Watchlist' }),
+      });
+      expect(listCreate.status).toBe(201);
+      const createdList = (await listCreate.json()) as { id: string; billIds: number[] };
+
+      const addBillRes = await fetch(`${baseUrl}/api/lists/${createdList.id}/bills`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ billId: 1 }),
+      });
+      expect(addBillRes.status).toBe(200);
+      expect(((await addBillRes.json()) as { billIds: number[] }).billIds).toEqual([1]);
+
+      const byListRes = await fetch(`${baseUrl}/api/bills?billIds=1`);
+      expect(((await byListRes.json()) as { total: number }).total).toBe(1);
+      const emptyListRes = await fetch(`${baseUrl}/api/bills?billIds=none`);
+      expect(((await emptyListRes.json()) as { total: number }).total).toBe(0);
+
+      expect((await fetch(`${baseUrl}/api/lists/${createdList.id}`, { method: 'DELETE' })).status).toBe(204);
+
       const textFilterRes = await fetch(`${baseUrl}/api/bills?hasTextOnly=true`);
       expect(textFilterRes.status).toBe(200);
       const textFilterBody = (await textFilterRes.json()) as { total: number };

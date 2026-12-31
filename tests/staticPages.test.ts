@@ -6,6 +6,7 @@ import { openDatabase } from '../server/db.js';
 import { loadCategoriesConfig } from '../server/configLoader.js';
 import { SyncManager } from '../server/syncService.js';
 import { upsertBillOverride } from '../server/queryService.js';
+import { createCustomList, createSavedFilter } from '../server/savedViewsService.js';
 import type { MtLegClient, RawBill } from '../server/mtlegClient.js';
 import { buildStaticSnapshot } from '../server/buildStaticData.js';
 import { filterAndSortBills, buildClientCsv, buildStaticDataUrl } from '../client/src/staticClient.js';
@@ -107,8 +108,10 @@ async function seedSampleDb() {
 
   await mgr.runSync(db, mockClient, config);
 
-  // Add personal curation + local bill text to verify privacy stripping & text preservation
+  // Add personal curation + local saved views + local bill text to verify privacy stripping & text preservation
   upsertBillOverride(db, 1, { starred: true, notes: 'PRIVATE PERSONAL NOTE DO NOT PUBLISH' }, config);
+  createSavedFilter(db, 'PRIVATE SAVED FILTER SECRET', { tab: 'all' });
+  createCustomList(db, 'PRIVATE CUSTOM LIST SECRET');
   db.prepare(
     `UPDATE bills SET has_text = 1, text_doc_id = 777, text_file_name = 'HB0012_1.pdf',
      text_download_url = 'https://docs.legmt.gov/download-ticket?ticketId=test' WHERE id = 1`,
@@ -157,6 +160,8 @@ describe('static GitHub Pages snapshot & client adapter', () => {
         .map((f) => fs.readFileSync(path.join(outDir, String(f)), 'utf8'))
         .join('\n');
       expect(allJson).not.toContain('PRIVATE PERSONAL NOTE');
+      expect(allJson).not.toContain('PRIVATE SAVED FILTER SECRET');
+      expect(allJson).not.toContain('PRIVATE CUSTOM LIST SECRET');
       expect(allJson).not.toContain('/Users/private');
     } finally {
       db.close();

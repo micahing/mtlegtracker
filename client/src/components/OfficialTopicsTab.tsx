@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Search, X } from 'lucide-react';
-import type { SubjectSummary } from '../../../shared/types.js';
+import type { SavedFilterPreset, SubjectSummary } from '../../../shared/types.js';
 import type { UrlViewState } from '../../../shared/filterUrl.js';
 import { fetchSubjects } from '../api.js';
-import { BillTableView } from './BillTableView.js';
+import { BillTableView, type SavedViewsProps } from './BillTableView.js';
 
 interface OfficialTopicsTabProps {
   selectedSubjects: string[];
   initialUrlState?: UrlViewState | null;
+  appliedPreset?: { preset: SavedFilterPreset; seq: number } | null;
+  savedViews?: SavedViewsProps;
   availableStages: string[];
   dataVersion: number;
   onChangeSelectedSubjects: (codes: string[]) => void;
@@ -18,6 +20,8 @@ interface OfficialTopicsTabProps {
 export function OfficialTopicsTab({
   selectedSubjects,
   initialUrlState = null,
+  appliedPreset = null,
+  savedViews,
   availableStages,
   dataVersion,
   onChangeSelectedSubjects,
@@ -211,6 +215,8 @@ export function OfficialTopicsTab({
         fixedSubjects={selectedSubjects}
         subjectMode={subjectMode}
         initialUrlState={initialUrlState}
+        appliedPreset={appliedPreset}
+        savedViews={savedViews}
         availableStages={availableStages}
         dataVersion={dataVersion}
         onOpenBill={onOpenBill}

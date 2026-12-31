@@ -22,6 +22,17 @@ import {
   generateFullWorkbookXlsx,
   generateJson,
 } from './exportService.js';
+import {
+  addBillToCustomList,
+  createCustomList,
+  createSavedFilter,
+  deleteCustomList,
+  deleteSavedFilter,
+  listCustomLists,
+  listSavedFilters,
+  removeBillFromCustomList,
+  renameCustomList,
+} from './savedViewsService.js';
 import { ensureBillText } from './billTextService.js';
 
 export interface AppDeps {
@@ -124,6 +135,12 @@ function parseBillFilters(req: Request): BillFilters {
     committeeIds: getQueryIntList(req, 'committeeIds'),
     sponsorIds: getQueryIntList(req, 'sponsorIds'),
     carrierIds: getQueryIntList(req, 'carrierIds'),
+    billIds:
+      req.query.billIds !== undefined
+        ? req.query.billIds === 'none' || req.query.billIds === ''
+          ? []
+          : (getQueryIntList(req, 'billIds') ?? [])
+        : undefined,
     starredOnly: getQueryBool(req, 'starredOnly'),
     changedWindow: getQueryString(req, 'changedWindow'),
     q: getQueryString(req, 'q'),
@@ -158,6 +175,101 @@ export function createApp(deps: AppDeps): Express {
 
   app.get('/api/filter-options', (_req, res) => {
     res.json(getFilterOptions(deps.db));
+  });
+
+  // Saved Filter Presets
+  app.get('/api/saved-filters', (_req, res) => {
+    res.json(listSavedFilters(deps.db));
+  });
+
+  app.post('/api/saved-filters', (req, res) => {
+    const body = (req.body ?? {}) as { name?: unknown; filters?: unknown };
+    if (typeof body.name !== 'string' || !body.name.trim()) {
+      res.status(400).json({ error: 'Saved filter name is required' });
+      return;
+    }
+    const filters =
+      body.filters && typeof body.filters === 'object'
+        ? (body.filters as Record<string, unknown>)
+        : {};
+    res.status(201).json(createSavedFilter(deps.db, body.name, filters));
+  });
+
+  app.delete('/api/saved-filters/:id', (req, res) => {
+    const removed = deleteSavedFilter(deps.db, req.params.id);
+    if (!removed) {
+      res.status(404).json({ error: 'Saved filter not found' });
+      return;
+    }
+    res.status(204).end();
+  });
+
+  // Custom Bill Lists
+  app.get('/api/lists', (_req, res) => {
+    res.json(listCustomLists(deps.db));
+  });
+
+  app.post('/api/lists', (req, res) => {
+    const body = (req.body ?? {}) as { name?: unknown; description?: unknown };
+    if (typeof body.name !== 'string' || !body.name.trim()) {
+      res.status(400).json({ error: 'List name is required' });
+      return;
+    }
+    const desc = typeof body.description === 'string' ? body.description : '';
+    res.status(201).json(createCustomList(deps.db, body.name, desc));
+  });
+
+  app.patch('/api/lists/:id', (req, res) => {
+    const body = (req.body ?? {}) as { name?: unknown; description?: unknown };
+    if (typeof body.name !== 'string' || !body.name.trim()) {
+      res.status(400).json({ error: 'List name is required' });
+      return;
+    }
+    const desc = typeof body.description === 'string' ? body.description : undefined;
+    const updated = renameCustomList(deps.db, req.params.id, body.name, desc);
+    if (!updated) {
+      res.status(404).json({ error: 'List not found' });
+      return;
+    }
+    res.json(updated);
+  });
+
+  app.delete('/api/lists/:id', (req, res) => {
+    const removed = deleteCustomList(deps.db, req.params.id);
+    if (!removed) {
+      res.status(404).json({ error: 'List not found' });
+      return;
+    }
+    res.status(204).end();
+  });
+
+  app.post('/api/lists/:id/bills', (req, res) => {
+    const body = (req.body ?? {}) as { billId?: unknown };
+    const billId = Number(body.billId);
+    if (!Number.isInteger(billId) || billId <= 0) {
+      res.status(400).json({ error: 'Valid billId is required' });
+      return;
+    }
+    const updated = addBillToCustomList(deps.db, req.params.id, billId);
+    if (!updated) {
+      res.status(404).json({ error: 'List not found' });
+      return;
+    }
+    res.json(updated);
+  });
+
+  app.delete('/api/lists/:id/bills/:billId', (req, res) => {
+    const billId = Number(req.params.billId);
+    if (!Number.isInteger(billId) || billId <= 0) {
+      res.status(400).json({ error: 'Valid billId is required' });
+      return;
+    }
+    const updated = removeBillFromCustomList(deps.db, req.params.id, billId);
+    if (!updated) {
+      res.status(404).json({ error: 'List not found' });
+      return;
+    }
+    res.json(updated);
   });
 
   app.get('/api/bills', (req, res) => {

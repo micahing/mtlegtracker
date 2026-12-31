@@ -469,6 +469,9 @@ export function getOverview(db: DatabaseSync, config: CategoriesConfig = loadCat
          COUNT(*) as total,
          SUM(CASE WHEN is_introduced = 1 THEN 1 ELSE 0 END) as introduced_count,
          SUM(CASE WHEN has_text = 1 THEN 1 ELSE 0 END) as has_text_count,
+         SUM(CASE WHEN latest_committee_id IS NOT NULL THEN 1 ELSE 0 END) as in_committee_count,
+         SUM(CASE WHEN fiscal_note = 1 THEN 1 ELSE 0 END) as fiscal_note_count,
+         SUM(CASE WHEN legal_note = 1 THEN 1 ELSE 0 END) as legal_note_count,
          SUM(CASE WHEN is_western_mt_signal = 1 THEN 1 ELSE 0 END) as western_total,
          SUM(CASE WHEN is_mus_um_signal = 1 THEN 1 ELSE 0 END) as mus_um_total,
          SUM(CASE WHEN COALESCE(ov.starred, 0) = 1 THEN 1 ELSE 0 END) as starred_count
@@ -479,6 +482,9 @@ export function getOverview(db: DatabaseSync, config: CategoriesConfig = loadCat
     total: number;
     introduced_count: number | null;
     has_text_count: number | null;
+    in_committee_count: number | null;
+    fiscal_note_count: number | null;
+    legal_note_count: number | null;
     western_total: number | null;
     mus_um_total: number | null;
     starred_count: number | null;
@@ -546,6 +552,9 @@ export function getOverview(db: DatabaseSync, config: CategoriesConfig = loadCat
       introducedCount,
       draftCount: totalBills - introducedCount,
       hasTextCount: Number(billTotals.has_text_count ?? 0),
+      inCommitteeCount: Number(billTotals.in_committee_count ?? 0),
+      fiscalNoteCount: Number(billTotals.fiscal_note_count ?? 0),
+      legalNoteCount: Number(billTotals.legal_note_count ?? 0),
       westernMtWaterCount: water?.total ?? 0,
       westernMtWaterRegionalCount: water?.westernMtSignal ?? 0,
       westernMtWaterWithTextCount: Number(waterWithTextRow.c ?? 0),

@@ -1,6 +1,6 @@
-import type { CategorySummary } from '../../../shared/types.js';
+import type { CategorySummary, SavedFilterPreset } from '../../../shared/types.js';
 import type { UrlViewState } from '../../../shared/filterUrl.js';
-import { BillTableView } from './BillTableView.js';
+import { BillTableView, type SavedViewsProps } from './BillTableView.js';
 
 interface CollectionsTabProps {
   categories: CategorySummary[];
@@ -8,6 +8,8 @@ interface CollectionsTabProps {
   initialWesternMtOnly: boolean;
   initialHasTextOnly?: boolean;
   initialUrlState?: UrlViewState | null;
+  appliedPreset?: { preset: SavedFilterPreset; seq: number } | null;
+  savedViews?: SavedViewsProps;
   availableStages: string[];
   dataVersion: number;
   onSelectCategory: (id: string) => void;
@@ -21,6 +23,8 @@ export function CollectionsTab({
   initialWesternMtOnly,
   initialHasTextOnly = false,
   initialUrlState = null,
+  appliedPreset = null,
+  savedViews,
   availableStages,
   dataVersion,
   onSelectCategory,
@@ -89,6 +93,8 @@ export function CollectionsTab({
           initialWesternMtOnly={initialWesternMtOnly}
           initialHasTextOnly={initialHasTextOnly}
           initialUrlState={initialUrlState}
+          appliedPreset={appliedPreset}
+          savedViews={savedViews}
           availableStages={availableStages}
           dataVersion={dataVersion}
           onOpenBill={onOpenBill}

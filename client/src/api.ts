@@ -5,11 +5,14 @@ import type {
   BillsResponse,
   CategorySummary,
   ChangesResponse,
+  CustomBillList,
   FilterOptionsResponse,
   OverviewResponse,
+  SavedFilterPreset,
   SubjectSummary,
   SyncStatusResponse,
 } from '../../shared/types.js';
+import { getBrowserSavedViewsStore } from './savedViewsStorage.js';
 import {
   loadStaticBillDetail,
   loadStaticCategories,
@@ -57,6 +60,9 @@ export function buildBillsQueryString(filters: BillFilters): string {
   }
   if (filters.carrierIds && filters.carrierIds.length > 0) {
     params.set('carrierIds', filters.carrierIds.join(','));
+  }
+  if (filters.billIds !== undefined) {
+    params.set('billIds', filters.billIds.length > 0 ? filters.billIds.join(',') : 'none');
   }
   if (filters.starredOnly) params.set('starredOnly', 'true');
   if (filters.changedWindow) params.set('changedWindow', filters.changedWindow);
@@ -171,4 +177,101 @@ export function fetchSyncStatus(): Promise<SyncStatusResponse> {
 
 export function triggerRecategorize(): Promise<{ billsProcessed: number; categorizedCount: number }> {
   return fetchJson('/api/recategorize', { method: 'POST' });
+}
+
+export async function fetchSavedFilters(): Promise<SavedFilterPreset[]> {
+  if (IS_STATIC_MODE) return getBrowserSavedViewsStore().listSavedFilters();
+  return fetchJson('/api/saved-filters');
+}
+
+export async function saveFilterPreset(
+  name: string,
+  filters: Record<string, unknown>,
+): Promise<SavedFilterPreset> {
+  if (IS_STATIC_MODE) return getBrowserSavedViewsStore().createSavedFilter(name, filters);
+  return fetchJson('/api/saved-filters', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, filters }),
+  });
+}
+
+export async function removeSavedFilter(id: string): Promise<void> {
+  if (IS_STATIC_MODE) {
+    getBrowserSavedViewsStore().deleteSavedFilter(id);
+    return;
+  }
+  const res = await fetch(`/api/saved-filters/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!res.ok && res.status !== 204) {
+    throw new Error(`Failed to delete saved filter (${res.status})`);
+  }
+}
+
+export async function fetchCustomLists(): Promise<CustomBillList[]> {
+  if (IS_STATIC_MODE) return getBrowserSavedViewsStore().listCustomLists();
+  return fetchJson('/api/lists');
+}
+
+export async function createBillList(name: string, description = ''): Promise<CustomBillList> {
+  if (IS_STATIC_MODE) return getBrowserSavedViewsStore().createCustomList(name, description);
+  return fetchJson('/api/lists', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, description }),
+  });
+}
+
+export async function renameBillList(
+  id: string,
+  name: string,
+  description?: string,
+): Promise<CustomBillList> {
+  if (IS_STATIC_MODE) {
+    const updated = getBrowserSavedViewsStore().renameCustomList(id, name, description);
+    if (!updated) throw new Error('List not found');
+    return updated;
+  }
+  return fetchJson(`/api/lists/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, description }),
+  });
+}
+
+export async function removeBillList(id: string): Promise<void> {
+  if (IS_STATIC_MODE) {
+    getBrowserSavedViewsStore().deleteCustomList(id);
+    return;
+  }
+  const res = await fetch(`/api/lists/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!res.ok && res.status !== 204) {
+    throw new Error(`Failed to delete list (${res.status})`);
+  }
+}
+
+export async function addBillToBillList(listId: string, billId: number): Promise<CustomBillList> {
+  if (IS_STATIC_MODE) {
+    const updated = getBrowserSavedViewsStore().addBillToList(listId, billId);
+    if (!updated) throw new Error('List not found');
+    return updated;
+  }
+  return fetchJson(`/api/lists/${encodeURIComponent(listId)}/bills`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ billId }),
+  });
+}
+
+export async function removeBillFromBillList(
+  listId: string,
+  billId: number,
+): Promise<CustomBillList> {
+  if (IS_STATIC_MODE) {
+    const updated = getBrowserSavedViewsStore().removeBillFromList(listId, billId);
+    if (!updated) throw new Error('List not found');
+    return updated;
+  }
+  return fetchJson(`/api/lists/${encodeURIComponent(listId)}/bills/${billId}`, {
+    method: 'DELETE',
+  });
 }
