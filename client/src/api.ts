@@ -138,6 +138,12 @@ export function fetchBillTextNow(billId: number, refresh = false): Promise<BillD
   });
 }
 
+export function refreshBillDetails(billId: number): Promise<BillDetail> {
+  return fetchJson(`/api/bills/${billId}/refresh-details`, {
+    method: 'POST',
+  });
+}
+
 export function patchBillOverride(billId: number, patch: BillOverridePatch): Promise<BillDetail> {
   return fetchJson(`/api/bills/${billId}/override`, {
     method: 'PATCH',

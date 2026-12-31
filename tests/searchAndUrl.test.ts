@@ -4,6 +4,7 @@ import {
   matchesSearchQuery,
   extractTextSnippet,
   findHighlightSegments,
+  sanitizeExternalHttpsUrl,
 } from '../shared/searchQuery.js';
 import {
   serializeViewStateToSearchParams,
@@ -76,6 +77,16 @@ describe('shared/searchQuery', () => {
     const matchedTexts = segments.filter((s) => s.match).map((s) => s.text.toLowerCase());
     expect(matchedTexts).toEqual(['beneficial use', 'water']);
     expect(segments.map((s) => s.text).join('')).toBe('Protect beneficial use and water');
+  });
+
+  it('sanitizes external document URLs to https:// only', () => {
+    expect(sanitizeExternalHttpsUrl('https://docs.legmt.gov/download-ticket?ticketId=abc')).toBe(
+      'https://docs.legmt.gov/download-ticket?ticketId=abc',
+    );
+    expect(sanitizeExternalHttpsUrl('javascript:alert(1)')).toBeNull();
+    expect(sanitizeExternalHttpsUrl('data:text/html,<script>alert(1)</script>')).toBeNull();
+    expect(sanitizeExternalHttpsUrl('http://insecure.example.com/a.pdf')).toBeNull();
+    expect(sanitizeExternalHttpsUrl('not a url')).toBeNull();
   });
 });
 

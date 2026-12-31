@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { sanitizeExternalHttpsUrl } from '../shared/searchQuery.js';
 
 export interface RawDocument {
   id: number;
@@ -71,7 +72,13 @@ export interface RawBillStatus {
   id: number;
   timeStamp?: string | null;
   standingCommitteeId?: number | null;
+  scheduledBillHearingId?: number | null;
   result?: string | null;
+  vote?: {
+    id?: number | null;
+    motion?: string | null;
+    dateTime?: string | null;
+  } | null;
   billStatusCode?: {
     code?: string | null;
     name?: string | null;
@@ -85,6 +92,34 @@ export interface RawBillStatus {
     id?: number | null;
     description?: string | null;
   } | null;
+}
+
+export interface RawBillVote {
+  id: number;
+  dateTime?: string | null;
+  motion?: string | null;
+  amendmentNumber?: number | null;
+  systemId?: {
+    chamber?: string | null;
+    sequence?: number | null;
+  } | null;
+  billStatus?: {
+    id?: number | null;
+    result?: string | null;
+  } | null;
+  legislatorVotes?: Array<{
+    legislatorId?: number | null;
+    voteType?: string | null;
+  }> | null;
+}
+
+export interface RawBillAmendment {
+  id: number;
+  billVersion?: number | null;
+  number?: number | null;
+  type?: string | null;
+  requestorId?: number | null;
+  section?: string | null;
 }
 
 export interface RawBillSubject {
@@ -107,6 +142,9 @@ export interface RawBill {
   } | null;
   sponsorId?: number | null;
   carrierId?: number | null;
+  deadlineCodeId?: number | null;
+  sessionLawChapterNumber?: number | null;
+  versionNumber?: number | null;
   enrolled?: boolean | null;
   draft?: {
     id?: number;
@@ -116,6 +154,8 @@ export interface RawBill {
     date?: string | null;
     fiscalNote?: boolean | null;
     legalNote?: boolean | null;
+    preIntroRequired?: boolean | null;
+    byRequestOfs?: Array<Record<string, unknown>> | null;
     requesterId?: number | null;
     requesterType?: string | null;
     subjects?: RawBillSubject[] | null;
@@ -147,6 +187,11 @@ export interface NormalizedBill {
   fiscalNote: boolean;
   legalNote: boolean;
   enrolled: boolean;
+  chapterNumber: number | null;
+  deadlineCodeId: number | null;
+  versionNumber: number | null;
+  preIntroRequired: boolean;
+  byRequestOf: string[];
   officialUrl: string;
   rawHash: string;
   subjects: Array<{ subjectCodeId: number; code: string; description: string }>;
@@ -160,6 +205,9 @@ export interface NormalizedBill {
     progressCategory: string | null;
     standingCommitteeId: number | null;
     result: string | null;
+    voteId: number | null;
+    voteMotion: string | null;
+    hearingId: number | null;
   }>;
 }
 
@@ -231,6 +279,9 @@ export function normalizeBill(raw: RawBill): NormalizedBill {
         progressCategory: prog?.description ?? null,
         standingCommitteeId: st.standingCommitteeId ?? null,
         result: st.result ?? null,
+        voteId: st.vote?.id ?? null,
+        voteMotion: st.vote?.motion ?? null,
+        hearingId: st.scheduledBillHearingId ?? null,
       };
     })
     .sort((a, b) => {
@@ -263,6 +314,21 @@ export function normalizeBill(raw: RawBill): NormalizedBill {
   });
   const rawHash = crypto.createHash('sha256').update(hashPayload).digest('hex');
 
+  const byRequestOf: string[] = [];
+  for (const entry of draft.byRequestOfs ?? []) {
+    if (!entry || typeof entry !== 'object') continue;
+    const candidate =
+      (typeof entry.name === 'string' && entry.name) ||
+      (typeof entry.description === 'string' && entry.description) ||
+      (typeof entry.displayName === 'string' && entry.displayName) ||
+      (typeof entry.entityName === 'string' && entry.entityName) ||
+      (typeof entry.standingCommitteeName === 'string' && entry.standingCommitteeName) ||
+      null;
+    if (candidate && candidate.trim() && !byRequestOf.includes(candidate.trim())) {
+      byRequestOf.push(candidate.trim());
+    }
+  }
+
   return {
     id: raw.id,
     sessionId: raw.sessionId,
@@ -287,6 +353,11 @@ export function normalizeBill(raw: RawBill): NormalizedBill {
     fiscalNote: Boolean(draft.fiscalNote),
     legalNote: Boolean(draft.legalNote),
     enrolled: Boolean(raw.enrolled),
+    chapterNumber: raw.sessionLawChapterNumber ?? null,
+    deadlineCodeId: raw.deadlineCodeId ?? null,
+    versionNumber: raw.versionNumber ?? null,
+    preIntroRequired: Boolean(draft.preIntroRequired),
+    byRequestOf,
     officialUrl,
     rawHash,
     subjects,
@@ -390,7 +461,7 @@ export class MtLegClient {
       fileName: doc.fileName,
       date: doc.date ?? doc.creation ?? null,
       folderId: doc.folderId ?? null,
-      downloadUrl: linkAttr?.stringValue ?? null,
+      downloadUrl: sanitizeExternalHttpsUrl(linkAttr?.stringValue ?? null),
     };
   }
 
@@ -571,6 +642,39 @@ export class MtLegClient {
       }
       throw err;
     }
+  }
+
+  async fetchBillVotes(billId: number): Promise<RawBillVote[]> {
+    try {
+      const res = await this.requestJson<RawBillVote[]>(
+        `${this.baseUrl}/bills/v1/votes/findByBillId?billId=${billId}`,
+      );
+      return Array.isArray(res) ? res : [];
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('HTTP 404')) return [];
+      throw err;
+    }
+  }
+
+  async fetchBillAmendments(billId: number): Promise<RawBillAmendment[]> {
+    try {
+      const res = await this.requestJson<RawBillAmendment[]>(
+        `${this.baseUrl}/bills/v1/amendments/findByBillId?billId=${billId}`,
+      );
+      return Array.isArray(res) ? res : [];
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('HTTP 404')) return [];
+      throw err;
+    }
+  }
+
+  async fetchBillVersionDocuments(
+    legislatureOrdinal: string,
+    sessionOrdinal: string,
+    billType: string,
+    billNumber: number,
+  ): Promise<RawDocument[]> {
+    return this.getBillVersions(legislatureOrdinal, sessionOrdinal, billType, billNumber);
   }
 
   async downloadDocumentPdf(documentId: number): Promise<Buffer> {

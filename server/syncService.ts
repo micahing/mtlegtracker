@@ -9,6 +9,7 @@ import {
 } from './categorizer.js';
 import { MtLegClient, normalizeBill, type LcDocumentInfo, type NormalizedBill } from './mtlegClient.js';
 import { syncBillTexts } from './billTextService.js';
+import { syncIntroducedBillExtras } from './billExtrasService.js';
 
 export class SyncAlreadyRunningError extends Error {
   constructor() {
@@ -541,11 +542,13 @@ export class SyncManager {
              short_title, description, draft_date, sponsor_id, requester_id, requester_type,
              carrier_id, latest_status_id, latest_status_name, latest_status_date,
              latest_progress_category_id, latest_progress_category, latest_committee_id,
-             is_introduced, fiscal_note, legal_note, enrolled, official_url,
+             is_introduced, fiscal_note, legal_note, enrolled,
+             chapter_number, deadline_code_id, version_number, preintro_required, by_request_of_json,
+             official_url,
              is_western_mt_signal, western_mt_reasons_json, is_mus_um_signal, mus_um_reasons_json,
              has_text, text_doc_id, text_file_name, text_doc_date, text_download_url,
              raw_hash, first_seen_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              session_id = excluded.session_id,
              draft_number = excluded.draft_number,
@@ -569,6 +572,11 @@ export class SyncManager {
              fiscal_note = excluded.fiscal_note,
              legal_note = excluded.legal_note,
              enrolled = excluded.enrolled,
+             chapter_number = excluded.chapter_number,
+             deadline_code_id = excluded.deadline_code_id,
+             version_number = excluded.version_number,
+             preintro_required = excluded.preintro_required,
+             by_request_of_json = excluded.by_request_of_json,
              official_url = excluded.official_url,
              is_western_mt_signal = excluded.is_western_mt_signal,
              western_mt_reasons_json = excluded.western_mt_reasons_json,
@@ -591,8 +599,9 @@ export class SyncManager {
         const insertStatus = db.prepare(
           `INSERT INTO bill_statuses (
              id, bill_id, timestamp, status_code, status_name, chamber,
-             progress_category_id, progress_category, standing_committee_id, result
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             progress_category_id, progress_category, standing_committee_id, result,
+             vote_id, vote_motion, hearing_id
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         );
         const deleteCats = db.prepare('DELETE FROM bill_categories WHERE bill_id = ?');
         const insertCat = db.prepare(
@@ -650,6 +659,11 @@ export class SyncManager {
             nb.fiscalNote ? 1 : 0,
             nb.legalNote ? 1 : 0,
             nb.enrolled ? 1 : 0,
+            nb.chapterNumber,
+            nb.deadlineCodeId,
+            nb.versionNumber,
+            nb.preIntroRequired ? 1 : 0,
+            JSON.stringify(nb.byRequestOf),
             nb.officialUrl,
             evaluated.westernMt.isWesternMt ? 1 : 0,
             JSON.stringify(evaluated.westernMt.reasons),
@@ -683,6 +697,9 @@ export class SyncManager {
               st.progressCategory,
               st.standingCommitteeId,
               st.result,
+              st.voteId,
+              st.voteMotion,
+              st.hearingId,
             );
           }
 
@@ -788,6 +805,21 @@ export class SyncManager {
           await syncBillTexts(db, client, {
             onProgress: (p) => {
               this.phase = `Extracting local bill texts (${p.processed} of ${p.total})...`;
+            },
+          });
+        } catch {
+          // Non-fatal: bill metadata sync already succeeded cleanly
+        }
+      }
+
+      // Enrich introduced bills with roll-call votes, amendments, and bill version documents
+      if (typeof client.fetchBillVotes === 'function') {
+        this.phase = 'Syncing votes, amendments, and bill versions for introduced bills...';
+        try {
+          await syncIntroducedBillExtras(db, client, {
+            sessionId,
+            onProgress: (p) => {
+              this.phase = `Syncing votes & amendments (${p.completed} of ${p.total})...`;
             },
           });
         } catch {

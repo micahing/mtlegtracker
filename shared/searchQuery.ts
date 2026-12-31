@@ -50,7 +50,7 @@ export function normalizeBillOrLcIdentifier(raw: string): {
 }
 
 export function parseSearchQuery(rawInput: string): ParsedSearchQuery {
-  const raw = rawInput.trim();
+  const raw = rawInput.trim().slice(0, 500);
   if (!raw) {
     return {
       raw: '',
@@ -262,7 +262,8 @@ export function findHighlightSegments(text: string, rawQuery: string): Highlight
   const parsed = parseSearchQuery(rawQuery);
   const terms = [...parsed.includeTerms]
     .filter((t) => t.length >= 2)
-    .sort((a, b) => b.length - a.length);
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 20);
 
   if (terms.length === 0) {
     return [{ text, match: false }];
@@ -284,4 +285,20 @@ export function findHighlightSegments(text: string, rawQuery: string): Highlight
     segments.push({ text: text.slice(lastIdx), match: false });
   }
   return segments;
+}
+
+/**
+ * Only allows safe external https:// URLs (rejects javascript:, data:, file:, http:, etc.).
+ */
+export function sanitizeExternalHttpsUrl(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }

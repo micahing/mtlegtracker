@@ -34,6 +34,7 @@ import {
   renameCustomList,
 } from './savedViewsService.js';
 import { ensureBillText } from './billTextService.js';
+import { syncBillExtrasForBill } from './billExtrasService.js';
 
 export interface AppDeps {
   db: DatabaseSync;
@@ -184,12 +185,12 @@ export function createApp(deps: AppDeps): Express {
 
   app.post('/api/saved-filters', (req, res) => {
     const body = (req.body ?? {}) as { name?: unknown; filters?: unknown };
-    if (typeof body.name !== 'string' || !body.name.trim()) {
-      res.status(400).json({ error: 'Saved filter name is required' });
+    if (typeof body.name !== 'string' || !body.name.trim() || body.name.trim().length > 120) {
+      res.status(400).json({ error: 'Saved filter name must be 1–120 characters' });
       return;
     }
     const filters =
-      body.filters && typeof body.filters === 'object'
+      body.filters && typeof body.filters === 'object' && !Array.isArray(body.filters)
         ? (body.filters as Record<string, unknown>)
         : {};
     res.status(201).json(createSavedFilter(deps.db, body.name, filters));
@@ -211,21 +212,21 @@ export function createApp(deps: AppDeps): Express {
 
   app.post('/api/lists', (req, res) => {
     const body = (req.body ?? {}) as { name?: unknown; description?: unknown };
-    if (typeof body.name !== 'string' || !body.name.trim()) {
-      res.status(400).json({ error: 'List name is required' });
+    if (typeof body.name !== 'string' || !body.name.trim() || body.name.trim().length > 120) {
+      res.status(400).json({ error: 'List name must be 1–120 characters' });
       return;
     }
-    const desc = typeof body.description === 'string' ? body.description : '';
+    const desc = typeof body.description === 'string' ? body.description.slice(0, 500) : '';
     res.status(201).json(createCustomList(deps.db, body.name, desc));
   });
 
   app.patch('/api/lists/:id', (req, res) => {
     const body = (req.body ?? {}) as { name?: unknown; description?: unknown };
-    if (typeof body.name !== 'string' || !body.name.trim()) {
-      res.status(400).json({ error: 'List name is required' });
+    if (typeof body.name !== 'string' || !body.name.trim() || body.name.trim().length > 120) {
+      res.status(400).json({ error: 'List name must be 1–120 characters' });
       return;
     }
-    const desc = typeof body.description === 'string' ? body.description : undefined;
+    const desc = typeof body.description === 'string' ? body.description.slice(0, 500) : undefined;
     const updated = renameCustomList(deps.db, req.params.id, body.name, desc);
     if (!updated) {
       res.status(404).json({ error: 'List not found' });
@@ -329,6 +330,25 @@ export function createApp(deps: AppDeps): Express {
       res.json(detail);
     } catch (err) {
       res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to fetch bill text' });
+    }
+  });
+
+  app.post('/api/bills/:id/refresh-details', async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid bill ID' });
+      return;
+    }
+    try {
+      await syncBillExtrasForBill(deps.db, client, id);
+      const detail = getBillDetail(deps.db, id, config);
+      if (!detail) {
+        res.status(404).json({ error: 'Bill not found' });
+        return;
+      }
+      res.json(detail);
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to refresh bill details' });
     }
   });
 

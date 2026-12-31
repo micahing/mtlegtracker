@@ -337,7 +337,7 @@ dialog.bill-drawer:modal {
   margin: 0 0 0 auto;
   max-height: 100dvh;
   height: 100dvh;
-  max-width: min(680px, 100vw);
+  max-width: min(760px, 100vw);
   width: 100%;
   border: 0;
   padding: 0;
@@ -345,6 +345,45 @@ dialog.bill-drawer:modal {
   color: var(--text-primary);
   box-shadow: -12px 0 36px rgba(15, 23, 42, 0.3);
   overscroll-behavior: contain;
+}
+
+/* Accessible drawer tablist underline driven by aria-selected (non-color indicator) */
+.drawer-tablist {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-snap-type: inline proximity;
+}
+
+.drawer-tablist::-webkit-scrollbar {
+  display: none;
+}
+
+.drawer-tablist [role='tab'] {
+  position: relative;
+  flex: none;
+  scroll-snap-align: start;
+}
+
+.drawer-tablist [role='tab'][aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 3px solid var(--accent-light);
+}
+
+:root:has(> head > meta[name='color-scheme'][content='dark'])
+  .drawer-tablist
+  [role='tab'][aria-selected='true']::after {
+  border-block-end-color: var(--accent-dark);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(:has(> head > meta[name='color-scheme'][content='light']))
+    .drawer-tablist
+    [role='tab'][aria-selected='true']::after {
+    border-block-end-color: var(--accent-dark);
+  }
 }
 
 dialog.bill-drawer[open] {

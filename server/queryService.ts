@@ -866,7 +866,8 @@ export function getBillDetail(
     .prepare(
       `SELECT
          st.id, st.timestamp, st.status_code, st.status_name, st.chamber,
-         st.progress_category, st.result, cm.name as committee_name
+         st.progress_category, st.result, st.vote_id, st.vote_motion, st.hearing_id,
+         cm.name as committee_name
        FROM bill_statuses st
        LEFT JOIN committees cm ON cm.id = st.standing_committee_id
        WHERE st.bill_id = ?
@@ -880,7 +881,70 @@ export function getBillDetail(
     chamber: string | null;
     progress_category: string | null;
     result: string | null;
+    vote_id: number | null;
+    vote_motion: string | null;
+    hearing_id: number | null;
     committee_name: string | null;
+  }>;
+
+  const voteRows = db
+    .prepare(
+      `SELECT id, bill_status_id, date_time, chamber, sequence, motion, amendment_number,
+              yes_count, no_count, other_count, result
+       FROM bill_votes
+       WHERE bill_id = ?
+       ORDER BY COALESCE(date_time, '') DESC, id DESC`,
+    )
+    .all(billId) as Array<{
+    id: number;
+    bill_status_id: number | null;
+    date_time: string | null;
+    chamber: string | null;
+    sequence: number | null;
+    motion: string | null;
+    amendment_number: number | null;
+    yes_count: number;
+    no_count: number;
+    other_count: number;
+    result: string | null;
+  }>;
+  const voteById = new Map(voteRows.map((v) => [Number(v.id), v]));
+  const voteByStatusId = new Map(
+    voteRows
+      .filter((v) => v.bill_status_id != null)
+      .map((v) => [Number(v.bill_status_id), v]),
+  );
+
+  const amendRows = db
+    .prepare(
+      `SELECT id, bill_version, number, type, requestor_id, requestor_name, section
+       FROM bill_amendments
+       WHERE bill_id = ?
+       ORDER BY COALESCE(bill_version, 0) DESC, COALESCE(number, 0) ASC, id ASC`,
+    )
+    .all(billId) as Array<{
+    id: number;
+    bill_version: number | null;
+    number: number | null;
+    type: string | null;
+    requestor_id: number | null;
+    requestor_name: string | null;
+    section: string | null;
+  }>;
+
+  const docRows = db
+    .prepare(
+      `SELECT id, file_name, doc_type, doc_date, download_url
+       FROM bill_documents
+       WHERE bill_id = ?
+       ORDER BY COALESCE(doc_date, '') DESC, id DESC`,
+    )
+    .all(billId) as Array<{
+    id: number;
+    file_name: string;
+    doc_type: string;
+    doc_date: string | null;
+    download_url: string | null;
   }>;
 
   const changeRows = db
@@ -904,17 +968,62 @@ export function getBillDetail(
 
   return {
     ...base,
+    chapterNumber: row.chapter_number != null ? Number(row.chapter_number) : null,
+    deadlineCodeId: row.deadline_code_id != null ? Number(row.deadline_code_id) : null,
+    versionNumber: row.version_number != null ? Number(row.version_number) : null,
+    preIntroRequired: Boolean(row.preintro_required),
+    byRequestOf: safeJsonArray<string>(row.by_request_of_json),
+    voteHistoryUrl: base.isIntroduced ? `https://votes.legmt.gov/#/vote-history/${base.id}` : null,
     includeCategories: safeJsonArray<string>(row.include_categories_json),
     excludeCategories: safeJsonArray<string>(row.exclude_categories_json),
-    statuses: statusRows.map((s) => ({
-      id: Number(s.id),
-      timestamp: s.timestamp ?? null,
-      statusCode: s.status_code ?? null,
-      statusName: s.status_name ?? null,
-      chamber: s.chamber ?? null,
-      progressCategory: s.progress_category ?? null,
-      committeeName: s.committee_name ?? null,
-      result: s.result ?? null,
+    statuses: statusRows.map((s) => {
+      const matchedVote =
+        (s.vote_id != null ? voteById.get(Number(s.vote_id)) : undefined) ??
+        voteByStatusId.get(Number(s.id));
+      return {
+        id: Number(s.id),
+        timestamp: s.timestamp ?? null,
+        statusCode: s.status_code ?? null,
+        statusName: s.status_name ?? null,
+        chamber: s.chamber ?? null,
+        progressCategory: s.progress_category ?? null,
+        committeeName: s.committee_name ?? null,
+        result: s.result ?? null,
+        voteId: s.vote_id != null ? Number(s.vote_id) : matchedVote ? Number(matchedVote.id) : null,
+        voteMotion: s.vote_motion ?? matchedVote?.motion ?? null,
+        hearingId: s.hearing_id != null ? Number(s.hearing_id) : null,
+        yesCount: matchedVote ? Number(matchedVote.yes_count) : null,
+        noCount: matchedVote ? Number(matchedVote.no_count) : null,
+      };
+    }),
+    votes: voteRows.map((v) => ({
+      id: Number(v.id),
+      billStatusId: v.bill_status_id != null ? Number(v.bill_status_id) : null,
+      dateTime: v.date_time ?? null,
+      chamber: v.chamber ?? null,
+      sequence: v.sequence != null ? Number(v.sequence) : null,
+      motion: v.motion ?? null,
+      amendmentNumber: v.amendment_number != null ? Number(v.amendment_number) : null,
+      yesCount: Number(v.yes_count ?? 0),
+      noCount: Number(v.no_count ?? 0),
+      otherCount: Number(v.other_count ?? 0),
+      result: v.result ?? null,
+    })),
+    amendments: amendRows.map((a) => ({
+      id: Number(a.id),
+      billVersion: a.bill_version != null ? Number(a.bill_version) : null,
+      number: a.number != null ? Number(a.number) : null,
+      type: a.type ?? null,
+      requestorId: a.requestor_id != null ? Number(a.requestor_id) : null,
+      requestorName: a.requestor_name ?? null,
+      section: a.section ?? null,
+    })),
+    documents: docRows.map((d) => ({
+      id: Number(d.id),
+      fileName: String(d.file_name),
+      docType: String(d.doc_type),
+      docDate: d.doc_date ?? null,
+      downloadUrl: d.download_url ?? null,
     })),
     changes: changeRows.map((c) => ({
       id: Number(c.id),

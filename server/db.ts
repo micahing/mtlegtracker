@@ -71,6 +71,11 @@ CREATE TABLE IF NOT EXISTS bills (
   fiscal_note INTEGER NOT NULL DEFAULT 0,
   legal_note INTEGER NOT NULL DEFAULT 0,
   enrolled INTEGER NOT NULL DEFAULT 0,
+  chapter_number INTEGER,
+  deadline_code_id INTEGER,
+  version_number INTEGER,
+  preintro_required INTEGER NOT NULL DEFAULT 0,
+  by_request_of_json TEXT NOT NULL DEFAULT '[]',
   official_url TEXT NOT NULL,
   is_western_mt_signal INTEGER NOT NULL DEFAULT 0,
   western_mt_reasons_json TEXT NOT NULL DEFAULT '[]',
@@ -104,7 +109,45 @@ CREATE TABLE IF NOT EXISTS bill_statuses (
   progress_category_id INTEGER,
   progress_category TEXT,
   standing_committee_id INTEGER,
+  result TEXT,
+  vote_id INTEGER,
+  vote_motion TEXT,
+  hearing_id INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS bill_votes (
+  id INTEGER PRIMARY KEY,
+  bill_id INTEGER NOT NULL,
+  bill_status_id INTEGER,
+  date_time TEXT,
+  chamber TEXT,
+  sequence INTEGER,
+  motion TEXT,
+  amendment_number INTEGER,
+  yes_count INTEGER NOT NULL DEFAULT 0,
+  no_count INTEGER NOT NULL DEFAULT 0,
+  other_count INTEGER NOT NULL DEFAULT 0,
   result TEXT
+);
+
+CREATE TABLE IF NOT EXISTS bill_amendments (
+  id INTEGER PRIMARY KEY,
+  bill_id INTEGER NOT NULL,
+  bill_version INTEGER,
+  number INTEGER,
+  type TEXT,
+  requestor_id INTEGER,
+  requestor_name TEXT,
+  section TEXT
+);
+
+CREATE TABLE IF NOT EXISTS bill_documents (
+  id INTEGER PRIMARY KEY,
+  bill_id INTEGER NOT NULL,
+  file_name TEXT NOT NULL,
+  doc_type TEXT NOT NULL,
+  doc_date TEXT,
+  download_url TEXT
 );
 
 CREATE TABLE IF NOT EXISTS bill_categories (
@@ -221,8 +264,38 @@ function migrateSchema(db: DatabaseSync): void {
   if (!billCols.has('text_download_url')) {
     db.exec('ALTER TABLE bills ADD COLUMN text_download_url TEXT;');
   }
+  if (!billCols.has('chapter_number')) {
+    db.exec('ALTER TABLE bills ADD COLUMN chapter_number INTEGER;');
+  }
+  if (!billCols.has('deadline_code_id')) {
+    db.exec('ALTER TABLE bills ADD COLUMN deadline_code_id INTEGER;');
+  }
+  if (!billCols.has('version_number')) {
+    db.exec('ALTER TABLE bills ADD COLUMN version_number INTEGER;');
+  }
+  if (!billCols.has('preintro_required')) {
+    db.exec('ALTER TABLE bills ADD COLUMN preintro_required INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!billCols.has('by_request_of_json')) {
+    db.exec("ALTER TABLE bills ADD COLUMN by_request_of_json TEXT NOT NULL DEFAULT '[]';");
+  }
+  const statusCols = new Set(
+    (db.prepare('PRAGMA table_info(bill_statuses)').all() as Array<{ name: string }>).map((c) => c.name),
+  );
+  if (!statusCols.has('vote_id')) {
+    db.exec('ALTER TABLE bill_statuses ADD COLUMN vote_id INTEGER;');
+  }
+  if (!statusCols.has('vote_motion')) {
+    db.exec('ALTER TABLE bill_statuses ADD COLUMN vote_motion TEXT;');
+  }
+  if (!statusCols.has('hearing_id')) {
+    db.exec('ALTER TABLE bill_statuses ADD COLUMN hearing_id INTEGER;');
+  }
   db.exec('CREATE INDEX IF NOT EXISTS idx_bills_mus_um ON bills(is_mus_um_signal);');
   db.exec('CREATE INDEX IF NOT EXISTS idx_bills_has_text ON bills(has_text);');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_bill_votes_bill ON bill_votes(bill_id);');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_bill_amendments_bill ON bill_amendments(bill_id);');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_bill_documents_bill ON bill_documents(bill_id);');
 
   // Repair legacy bills.legmt.gov URLs on existing databases:
   // - Unintroduced LC drafts live at /#/lc/bill/{sessionId}/{draftNumber}

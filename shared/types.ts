@@ -103,12 +103,58 @@ export interface BillStatusEntry {
   progressCategory: string | null;
   committeeName: string | null;
   result: string | null;
+  voteId?: number | null;
+  voteMotion?: string | null;
+  hearingId?: number | null;
+  yesCount?: number | null;
+  noCount?: number | null;
+}
+
+export interface BillVoteSummary {
+  id: number;
+  billStatusId: number | null;
+  dateTime: string | null;
+  chamber: string | null;
+  sequence: number | null;
+  motion: string | null;
+  amendmentNumber: number | null;
+  yesCount: number;
+  noCount: number;
+  otherCount: number;
+  result: string | null;
+}
+
+export interface BillAmendmentEntry {
+  id: number;
+  billVersion: number | null;
+  number: number | null;
+  type: string | null;
+  requestorId: number | null;
+  requestorName: string | null;
+  section: string | null;
+}
+
+export interface BillDocumentEntry {
+  id: number;
+  fileName: string;
+  docType: string;
+  docDate: string | null;
+  downloadUrl: string | null;
 }
 
 export interface BillDetail extends BillListItem {
+  chapterNumber: number | null;
+  deadlineCodeId: number | null;
+  versionNumber: number | null;
+  preIntroRequired: boolean;
+  byRequestOf: string[];
+  voteHistoryUrl: string | null;
   includeCategories: string[];
   excludeCategories: string[];
   statuses: BillStatusEntry[];
+  votes: BillVoteSummary[];
+  amendments: BillAmendmentEntry[];
+  documents: BillDocumentEntry[];
   changes: ChangeItem[];
   textContent: string | null;
   textPageCount: number | null;
