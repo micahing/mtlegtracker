@@ -1,4 +1,5 @@
 import type { CategorySummary } from '../../../shared/types.js';
+import type { UrlViewState } from '../../../shared/filterUrl.js';
 import { BillTableView } from './BillTableView.js';
 
 interface CollectionsTabProps {
@@ -6,10 +7,11 @@ interface CollectionsTabProps {
   selectedCategoryId: string;
   initialWesternMtOnly: boolean;
   initialHasTextOnly?: boolean;
+  initialUrlState?: UrlViewState | null;
   availableStages: string[];
   dataVersion: number;
   onSelectCategory: (id: string) => void;
-  onOpenBill: (billId: number) => void;
+  onOpenBill: (billId: number, activeQuery?: string) => void;
   onDataMutated: () => void;
 }
 
@@ -18,6 +20,7 @@ export function CollectionsTab({
   selectedCategoryId,
   initialWesternMtOnly,
   initialHasTextOnly = false,
+  initialUrlState = null,
   availableStages,
   dataVersion,
   onSelectCategory,
@@ -79,11 +82,13 @@ export function CollectionsTab({
       {/* Main Table */}
       {active && (
         <BillTableView
+          viewTab="collections"
           title={active.name}
           subtitle={active.description}
           fixedCategory={active.id}
           initialWesternMtOnly={initialWesternMtOnly}
           initialHasTextOnly={initialHasTextOnly}
+          initialUrlState={initialUrlState}
           availableStages={availableStages}
           dataVersion={dataVersion}
           onOpenBill={onOpenBill}

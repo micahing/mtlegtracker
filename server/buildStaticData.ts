@@ -13,7 +13,8 @@ import type {
 } from '../shared/types.js';
 import { openDatabase } from './db.js';
 import { loadCategoriesConfig } from './configLoader.js';
-import { getCategories, getOverview, getSubjects, queryBills } from './queryService.js';
+import { getCategories, getFilterOptions, getOverview, getSubjects, queryBills } from './queryService.js';
+import type { CompactStatusTuple } from '../shared/billFilterEngine.js';
 
 export const STATIC_SHARD_COUNT = 64;
 
@@ -79,7 +80,7 @@ export function buildStaticSnapshot(
     .prepare(
       `SELECT
          st.id, st.bill_id, st.timestamp, st.status_code, st.status_name, st.chamber,
-         st.progress_category, st.result, cm.name as committee_name
+         st.progress_category, st.standing_committee_id, st.result, cm.name as committee_name
        FROM bill_statuses st
        LEFT JOIN committees cm ON cm.id = st.standing_committee_id
        ORDER BY COALESCE(st.timestamp, '') DESC, st.id DESC`,
@@ -92,11 +93,13 @@ export function buildStaticSnapshot(
     status_name: string | null;
     chamber: string | null;
     progress_category: string | null;
+    standing_committee_id: number | null;
     result: string | null;
     committee_name: string | null;
   }>;
 
   const statusesByBill = new Map<number, BillStatusEntry[]>();
+  const statusIndex: Record<string, CompactStatusTuple[]> = {};
   for (const s of statusRows) {
     let arr = statusesByBill.get(s.bill_id);
     if (!arr) {
@@ -113,6 +116,15 @@ export function buildStaticSnapshot(
       committeeName: s.committee_name ?? null,
       result: s.result ?? null,
     });
+
+    const key = String(s.bill_id);
+    if (!statusIndex[key]) statusIndex[key] = [];
+    statusIndex[key].push([
+      s.status_name ?? null,
+      s.progress_category ?? null,
+      s.standing_committee_id != null ? Number(s.standing_committee_id) : null,
+      s.timestamp ? s.timestamp.slice(0, 10) : null,
+    ]);
   }
 
   const textRows = db
@@ -136,6 +148,14 @@ export function buildStaticSnapshot(
   }>;
 
   const textByBill = new Map(textRows.map((r) => [Number(r.bill_id), r]));
+  const textIndex: Record<string, string> = {};
+  for (const r of textRows) {
+    if (r.text_content && r.text_content.trim().length > 0) {
+      textIndex[String(r.bill_id)] = r.text_content.replace(/\s+/g, ' ').trim();
+    }
+  }
+
+  const filterOptions = getFilterOptions(db);
 
   const shards: Array<Record<string, BillDetail>> = Array.from({ length: STATIC_SHARD_COUNT }, () => ({}));
   let withTextCount = 0;
@@ -163,6 +183,9 @@ export function buildStaticSnapshot(
   fs.writeFileSync(path.join(outDir, 'overview.json'), JSON.stringify(overview));
   fs.writeFileSync(path.join(outDir, 'categories.json'), JSON.stringify(categories));
   fs.writeFileSync(path.join(outDir, 'subjects.json'), JSON.stringify(subjects));
+  fs.writeFileSync(path.join(outDir, 'filter-options.json'), JSON.stringify(filterOptions));
+  fs.writeFileSync(path.join(outDir, 'status-index.json'), JSON.stringify(statusIndex));
+  fs.writeFileSync(path.join(outDir, 'text-index.json'), JSON.stringify(textIndex));
   fs.writeFileSync(path.join(outDir, 'bills.json'), JSON.stringify(bills));
   fs.writeFileSync(
     path.join(outDir, 'meta.json'),

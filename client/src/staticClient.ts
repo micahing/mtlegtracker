@@ -4,9 +4,14 @@ import type {
   BillListItem,
   BillsResponse,
   CategorySummary,
+  FilterOptionsResponse,
   OverviewResponse,
   SubjectSummary,
 } from '../../shared/types.js';
+import {
+  filterAndFacetBills,
+  type CompactStatusTuple,
+} from '../../shared/billFilterEngine.js';
 
 const SHARD_COUNT = 64;
 
@@ -76,140 +81,42 @@ export function buildClientCsv(rows: BillListItem[]): string {
   return `${lines.join('\r\n')}\r\n`;
 }
 
-function compareBillNumbers(a: BillListItem, b: BillListItem, dir: 'asc' | 'desc'): number {
-  if (a.isIntroduced !== b.isIntroduced) return a.isIntroduced ? -1 : 1;
-  const factor = dir === 'asc' ? 1 : -1;
-  if (a.isIntroduced && b.isIntroduced) {
-    const typeCmp = (a.billTypeCode ?? '').localeCompare(b.billTypeCode ?? '');
-    if (typeCmp !== 0) return typeCmp * factor;
-    const numCmp = (a.billNumber ?? 0) - (b.billNumber ?? 0);
-    if (numCmp !== 0) return numCmp * factor;
-  }
-  const draftCmp = a.draftNumber.localeCompare(b.draftNumber, undefined, { numeric: true });
-  if (draftCmp !== 0) return draftCmp * factor;
-  return a.id - b.id;
+export interface StaticIndexes {
+  statusIndex?: Record<string, CompactStatusTuple[]>;
+  textIndex?: Record<string, string>;
+  statusMap?: Map<number, CompactStatusTuple[]>;
+  textMap?: Map<number, string>;
 }
 
-export function filterAndSortBills(allBills: BillListItem[], filters: BillFilters = {}): BillsResponse {
-  const qLower = filters.q?.trim().toLowerCase() ?? '';
-  const subjCodes = (filters.subjects ?? []).map((s) => s.trim().toUpperCase()).filter(Boolean);
-  const subjectMode = filters.subjectMode === 'all' ? 'all' : 'any';
-
-  const matched: BillListItem[] = [];
-
-  for (const bill of allBills) {
-    let matchedTier = bill.matchedTier ?? null;
-    let matchedScore = bill.matchedScore ?? null;
-
-    if (filters.category) {
-      const cat = bill.categories.find((c) => c.categoryId === filters.category);
-      if (!cat) continue;
-      if (filters.tier && cat.tier !== filters.tier) continue;
-      matchedTier = cat.tier;
-      matchedScore = cat.score;
-    } else if (filters.tier) {
-      if (!bill.categories.some((c) => c.tier === filters.tier)) continue;
-    }
-
-    if (subjCodes.length > 0) {
-      const billSubjSet = new Set(bill.subjects.map((s) => s.code.toUpperCase()));
-      if (subjectMode === 'all') {
-        if (!subjCodes.every((code) => billSubjSet.has(code))) continue;
-      } else {
-        if (!subjCodes.some((code) => billSubjSet.has(code))) continue;
-      }
-    }
-
-    if (filters.westernMtOnly && !bill.isWesternMtSignal) continue;
-    if (filters.musUmOnly && !bill.isMusUmSignal) continue;
-    if (filters.hasTextOnly && !bill.hasText) continue;
-    if (filters.introducedOnly && !bill.isIntroduced) continue;
-    if (filters.starredOnly && !bill.starred) continue;
-
-    if (filters.stage) {
-      if (filters.stage === 'Unassigned') {
-        if (bill.latestProgressCategory != null) continue;
-      } else if (bill.latestProgressCategory !== filters.stage) {
-        continue;
-      }
-    }
-
-    if (filters.billType) {
-      if (filters.billType === 'DRAFT') {
-        if (bill.isIntroduced) continue;
-      } else if (bill.billTypeCode?.toUpperCase() !== filters.billType.toUpperCase()) {
-        continue;
-      }
-    }
-
-    if (filters.party && bill.sponsorParty?.toUpperCase() !== filters.party.toUpperCase()) continue;
-    if (filters.chamber && bill.sponsorChamber?.toUpperCase() !== filters.chamber.toUpperCase()) continue;
-
-    if (qLower) {
-      const haystack = [
-        bill.displayNumber,
-        bill.draftNumber,
-        bill.shortTitle,
-        bill.description ?? '',
-        bill.sponsorName ?? '',
-        ...bill.subjects.map((s) => `${s.code} ${s.description}`),
-      ]
-        .join(' ')
-        .toLowerCase();
-      if (!haystack.includes(qLower)) continue;
-    }
-
-    matched.push(
-      filters.category
-        ? { ...bill, matchedTier, matchedScore }
-        : bill,
-    );
+function toStatusMap(
+  raw?: Record<string, CompactStatusTuple[]>,
+): Map<number, CompactStatusTuple[]> | undefined {
+  if (!raw) return undefined;
+  const map = new Map<number, CompactStatusTuple[]>();
+  for (const [k, v] of Object.entries(raw)) {
+    map.set(Number(k), v);
   }
+  return map;
+}
 
-  const sortBy = filters.sortBy ?? (filters.category ? 'score' : 'number');
-  const sortDir = filters.sortDir ?? (filters.category ? 'desc' : 'asc');
-  const factor = sortDir === 'asc' ? 1 : -1;
+function toTextMap(raw?: Record<string, string>): Map<number, string> | undefined {
+  if (!raw) return undefined;
+  const map = new Map<number, string>();
+  for (const [k, v] of Object.entries(raw)) {
+    map.set(Number(k), v);
+  }
+  return map;
+}
 
-  matched.sort((a, b) => {
-    switch (sortBy) {
-      case 'score': {
-        const diff = filters.category
-          ? (a.matchedScore ?? 0) - (b.matchedScore ?? 0)
-          : (a.isWesternMtSignal ? 1 : 0) - (b.isWesternMtSignal ? 1 : 0);
-        if (diff !== 0) return diff * factor;
-        if (a.isWesternMtSignal !== b.isWesternMtSignal) return a.isWesternMtSignal ? -1 : 1;
-        return compareBillNumbers(a, b, 'asc');
-      }
-      case 'title':
-        return a.shortTitle.localeCompare(b.shortTitle, undefined, { sensitivity: 'base' }) * factor;
-      case 'stage': {
-        const cmp = (a.latestProgressCategory ?? '').localeCompare(b.latestProgressCategory ?? '');
-        if (cmp !== 0) return cmp * factor;
-        return compareBillNumbers(a, b, 'asc');
-      }
-      case 'updated': {
-        const da = a.latestStatusDate ?? a.draftDate ?? a.updatedAt ?? '';
-        const db = b.latestStatusDate ?? b.draftDate ?? b.updatedAt ?? '';
-        const cmp = da.localeCompare(db);
-        if (cmp !== 0) return cmp * factor;
-        return b.id - a.id;
-      }
-      case 'number':
-      default:
-        return compareBillNumbers(a, b, sortDir);
-    }
+export function filterAndSortBills(
+  allBills: BillListItem[],
+  filters: BillFilters = {},
+  indexes?: StaticIndexes,
+): BillsResponse {
+  return filterAndFacetBills(allBills, filters, {
+    statusHistoryByBill: indexes?.statusMap ?? toStatusMap(indexes?.statusIndex),
+    billTextByBill: indexes?.textMap ?? toTextMap(indexes?.textIndex),
   });
-
-  const page = Math.max(1, filters.page ?? 1);
-  const pageSize = Math.min(Math.max(1, filters.pageSize ?? 50), 20000);
-  const start = (page - 1) * pageSize;
-
-  return {
-    items: matched.slice(start, start + pageSize),
-    total: matched.length,
-    page,
-    pageSize,
-  };
 }
 
 // Browser static JSON fetch + in-memory cache
@@ -237,7 +144,10 @@ function dataUrl(relPath: string): string {
 let overviewPromise: Promise<OverviewResponse> | null = null;
 let categoriesPromise: Promise<CategorySummary[]> | null = null;
 let subjectsPromise: Promise<SubjectSummary[]> | null = null;
+let filterOptionsPromise: Promise<FilterOptionsResponse> | null = null;
 let billsPromise: Promise<BillListItem[]> | null = null;
+let statusMapPromise: Promise<Map<number, CompactStatusTuple[]>> | null = null;
+let textMapPromise: Promise<Map<number, string>> | null = null;
 const shardCache = new Map<number, Promise<Record<string, BillDetail>>>();
 
 async function fetchStaticJson<T>(relPath: string, signal?: AbortSignal): Promise<T> {
@@ -269,6 +179,13 @@ export function loadStaticSubjects(): Promise<SubjectSummary[]> {
   return subjectsPromise;
 }
 
+export function loadStaticFilterOptions(): Promise<FilterOptionsResponse> {
+  if (!filterOptionsPromise) {
+    filterOptionsPromise = fetchStaticJson<FilterOptionsResponse>('filter-options.json');
+  }
+  return filterOptionsPromise;
+}
+
 export function loadStaticAllBills(): Promise<BillListItem[]> {
   if (!billsPromise) {
     billsPromise = fetchStaticJson<BillListItem[]>('bills.json');
@@ -276,9 +193,44 @@ export function loadStaticAllBills(): Promise<BillListItem[]> {
   return billsPromise;
 }
 
+function loadStaticStatusMap(): Promise<Map<number, CompactStatusTuple[]>> {
+  if (!statusMapPromise) {
+    statusMapPromise = fetchStaticJson<Record<string, CompactStatusTuple[]>>('status-index.json')
+      .then((raw) => toStatusMap(raw) ?? new Map())
+      .catch(() => new Map());
+  }
+  return statusMapPromise;
+}
+
+function loadStaticTextMap(): Promise<Map<number, string>> {
+  if (!textMapPromise) {
+    textMapPromise = fetchStaticJson<Record<string, string>>('text-index.json')
+      .then((raw) => toTextMap(raw) ?? new Map())
+      .catch(() => new Map());
+  }
+  return textMapPromise;
+}
+
 export async function queryStaticBills(filters: BillFilters): Promise<BillsResponse> {
-  const all = await loadStaticAllBills();
-  return filterAndSortBills(all, filters);
+  const needsStatus = Boolean(
+    filters.includeFacets ||
+      (filters.statuses && filters.statuses.length > 0) ||
+      (filters.committeeIds && filters.committeeIds.length > 0) ||
+      filters.statusDateFrom ||
+      filters.statusDateTo,
+  );
+  const scope = filters.searchScope ?? 'all';
+  const needsText = Boolean(
+    filters.q && filters.q.trim().length > 0 && (scope === 'all' || scope === 'text'),
+  );
+
+  const [all, statusMap, textMap] = await Promise.all([
+    loadStaticAllBills(),
+    needsStatus ? loadStaticStatusMap() : Promise.resolve(undefined),
+    needsText ? loadStaticTextMap() : Promise.resolve(undefined),
+  ]);
+
+  return filterAndSortBills(all, filters, { statusMap, textMap });
 }
 
 export async function loadStaticBillDetail(billId: number): Promise<BillDetail> {
@@ -300,8 +252,7 @@ export async function triggerStaticDownload(
   format: 'csv' | 'json',
   filters: BillFilters,
 ): Promise<void> {
-  const all = await loadStaticAllBills();
-  const { items } = filterAndSortBills(all, { ...filters, page: 1, pageSize: 20000 });
+  const { items } = await queryStaticBills({ ...filters, includeFacets: false, page: 1, pageSize: 20000 });
   const stamp = new Date().toISOString().slice(0, 10);
   const rawSlug = filters.category
     ? filters.category

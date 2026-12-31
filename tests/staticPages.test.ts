@@ -9,7 +9,8 @@ import { upsertBillOverride } from '../server/queryService.js';
 import type { MtLegClient, RawBill } from '../server/mtlegClient.js';
 import { buildStaticSnapshot } from '../server/buildStaticData.js';
 import { filterAndSortBills, buildClientCsv, buildStaticDataUrl } from '../client/src/staticClient.js';
-import type { BillDetail, BillListItem, OverviewResponse } from '../shared/types.js';
+import type { BillDetail, BillListItem, FilterOptionsResponse, OverviewResponse } from '../shared/types.js';
+import type { CompactStatusTuple } from '../shared/billFilterEngine.js';
 
 const config = loadCategoriesConfig();
 
@@ -200,6 +201,61 @@ describe('static GitHub Pages snapshot & client adapter', () => {
         '/mtlegtracker/data/details/shard-5.json?v=20261229',
       );
       expect(buildStaticDataUrl('overview.json', './', '')).toBe('./data/overview.json');
+    } finally {
+      db.close();
+      fs.rmSync(outDir, { recursive: true, force: true });
+    }
+  });
+
+  it('exports filter-options, status-index, and text-index for full static search & facet parity', async () => {
+    const db = await seedSampleDb();
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mtleg-pages-phase1-'));
+    try {
+      buildStaticSnapshot(db, config, outDir);
+
+      const filterOpts = JSON.parse(
+        fs.readFileSync(path.join(outDir, 'filter-options.json'), 'utf8'),
+      ) as FilterOptionsResponse;
+      expect(filterOpts.billTypes.some((bt) => bt.code === 'HB' && bt.count === 2)).toBe(true);
+      expect(filterOpts.sponsors.some((s) => s.id === 33 && s.name === 'Jane River')).toBe(true);
+      expect(filterOpts.statuses.some((s) => s.name === '(H) Introduced')).toBe(true);
+
+      const statusIndex = JSON.parse(
+        fs.readFileSync(path.join(outDir, 'status-index.json'), 'utf8'),
+      ) as Record<string, CompactStatusTuple[]>;
+      expect(statusIndex['1']?.[0]?.[0]).toBe('(H) Introduced');
+
+      const textIndex = JSON.parse(
+        fs.readFileSync(path.join(outDir, 'text-index.json'), 'utf8'),
+      ) as Record<string, string>;
+      expect(textIndex['1']).toContain('85-2-436');
+
+      const bills = JSON.parse(fs.readFileSync(path.join(outDir, 'bills.json'), 'utf8')) as BillListItem[];
+
+      // Static mode bill-text search + snippet + normalized bill number + disjunctive facets
+      const textSearch = filterAndSortBills(
+        bills,
+        { q: '85-2-436', searchScope: 'text', includeFacets: true },
+        { statusIndex, textIndex },
+      );
+      expect(textSearch.total).toBe(1);
+      expect(textSearch.items[0].displayNumber).toBe('HB 12');
+      expect(textSearch.items[0].searchSnippet).toContain('85-2-436');
+      expect(textSearch.facets?.billTypes.HB).toBe(1);
+
+      const numSearch = filterAndSortBills(bills, { q: 'hb2' });
+      expect(numSearch.items.map((b) => b.displayNumber)).toEqual(['HB 2']);
+
+      const dateStatus = filterAndSortBills(
+        bills,
+        {
+          statuses: ['(H) Introduced'],
+          statusDateFrom: '2027-01-01',
+          statusDateTo: '2027-01-10',
+        },
+        { statusIndex },
+      );
+      expect(dateStatus.items.map((b) => b.id)).toEqual([1]);
     } finally {
       db.close();
       fs.rmSync(outDir, { recursive: true, force: true });

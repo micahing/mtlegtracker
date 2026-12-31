@@ -109,11 +109,27 @@ describe('Express REST API', () => {
       expect(subjRes.status).toBe(200);
       expect((await subjRes.json()) as unknown[]).toHaveLength(1);
 
-      const billsRes = await fetch(`${baseUrl}/api/bills?category=western-mt-water&westernMtOnly=true`);
+      const filterOptsRes = await fetch(`${baseUrl}/api/filter-options`);
+      expect(filterOptsRes.status).toBe(200);
+      const filterOpts = (await filterOptsRes.json()) as {
+        billTypes: Array<{ code: string; count: number }>;
+        sponsors: Array<{ id: number; name: string }>;
+      };
+      expect(filterOpts.billTypes.some((bt) => bt.code === 'HB' && bt.count === 1)).toBe(true);
+      expect(filterOpts.sponsors.some((s) => s.id === 33 && s.name === 'Jane River')).toBe(true);
+
+      const billsRes = await fetch(
+        `${baseUrl}/api/bills?category=western-mt-water&westernMtOnly=true&billTypes=HB&includeFacets=true&q=hb10`,
+      );
       expect(billsRes.status).toBe(200);
-      const billsBody = (await billsRes.json()) as { total: number; items: Array<{ id: number }> };
+      const billsBody = (await billsRes.json()) as {
+        total: number;
+        items: Array<{ id: number }>;
+        facets?: { billTypes: Record<string, number> };
+      };
       expect(billsBody.total).toBe(1);
       expect(billsBody.items[0].id).toBe(1);
+      expect(billsBody.facets?.billTypes.HB).toBe(1);
 
       const musEmptyRes = await fetch(`${baseUrl}/api/bills?musUmOnly=true`);
       expect(musEmptyRes.status).toBe(200);

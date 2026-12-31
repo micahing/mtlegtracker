@@ -1,20 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import type { SubjectSummary } from '../../../shared/types.js';
+import type { UrlViewState } from '../../../shared/filterUrl.js';
 import { fetchSubjects } from '../api.js';
 import { BillTableView } from './BillTableView.js';
 
 interface OfficialTopicsTabProps {
   selectedSubjects: string[];
+  initialUrlState?: UrlViewState | null;
   availableStages: string[];
   dataVersion: number;
   onChangeSelectedSubjects: (codes: string[]) => void;
-  onOpenBill: (billId: number) => void;
+  onOpenBill: (billId: number, activeQuery?: string) => void;
   onDataMutated: () => void;
 }
 
 export function OfficialTopicsTab({
   selectedSubjects,
+  initialUrlState = null,
   availableStages,
   dataVersion,
   onChangeSelectedSubjects,
@@ -24,7 +27,9 @@ export function OfficialTopicsTab({
   const [subjects, setSubjects] = useState<SubjectSummary[]>([]);
   const [topicSearch, setTopicSearch] = useState('');
   const [sortTopicsBy, setSortTopicsBy] = useState<'count' | 'alpha'>('count');
-  const [subjectMode, setSubjectMode] = useState<'any' | 'all'>('any');
+  const [subjectMode, setSubjectMode] = useState<'any' | 'all'>(
+    initialUrlState?.tab === 'topics' && initialUrlState.subjectMode === 'all' ? 'all' : 'any',
+  );
 
   useEffect(() => {
     void fetchSubjects().then(setSubjects).catch(() => {});
@@ -196,6 +201,7 @@ export function OfficialTopicsTab({
 
       {/* Filtered Table for Selected Official Topic(s) */}
       <BillTableView
+        viewTab="topics"
         title={activeTitle}
         subtitle={
           selectedSubjects.length === 0
@@ -204,6 +210,7 @@ export function OfficialTopicsTab({
         }
         fixedSubjects={selectedSubjects}
         subjectMode={subjectMode}
+        initialUrlState={initialUrlState}
         availableStages={availableStages}
         dataVersion={dataVersion}
         onOpenBill={onOpenBill}

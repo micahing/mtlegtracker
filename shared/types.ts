@@ -46,6 +46,8 @@ export interface CategoryMatchSummary {
   reasons: string[];
 }
 
+export type SearchScope = 'all' | 'meta' | 'text' | 'sponsor';
+
 export interface BillListItem {
   id: number;
   sessionId: number;
@@ -60,14 +62,19 @@ export interface BillListItem {
   fiscalNote: boolean;
   legalNote: boolean;
   enrolled: boolean;
+  latestStatusCode: string | null;
   latestStatusName: string | null;
   latestStatusDate: string | null;
   latestProgressCategory: string | null;
+  latestCommitteeId: number | null;
   latestCommitteeName: string | null;
+  sponsorId: number | null;
   sponsorName: string | null;
   sponsorParty: string | null;
   sponsorChamber: string | null;
   sponsorDistrict: string | null;
+  carrierId: number | null;
+  carrierName: string | null;
   isWesternMtSignal: boolean;
   westernMtReasons: string[];
   isMusUmSignal: boolean;
@@ -83,6 +90,7 @@ export interface BillListItem {
   categories: CategoryMatchSummary[];
   matchedTier?: CategoryTier | null;
   matchedScore?: number | null;
+  searchSnippet?: string | null;
   updatedAt: string;
 }
 
@@ -125,17 +133,80 @@ export interface BillFilters {
   musUmOnly?: boolean;
   hasTextOnly?: boolean;
   introducedOnly?: boolean;
+  fiscalNoteOnly?: boolean;
+  legalNoteOnly?: boolean;
+  enrolledOnly?: boolean;
   stage?: string;
+  stages?: string[];
+  statuses?: string[];
+  statusDateFrom?: string;
+  statusDateTo?: string;
   billType?: string;
+  billTypes?: string[];
   party?: string;
+  parties?: string[];
   chamber?: string;
+  chambers?: string[];
+  committeeIds?: number[];
+  sponsorIds?: number[];
+  carrierIds?: number[];
   starredOnly?: boolean;
   changedWindow?: '24h' | '7d' | 'all' | string;
   q?: string;
+  searchScope?: SearchScope;
+  includeFacets?: boolean;
   sortBy?: 'score' | 'updated' | 'number' | 'title' | 'stage';
   sortDir?: 'asc' | 'desc';
   page?: number;
   pageSize?: number;
+}
+
+export interface BillFacets {
+  billTypes: Record<string, number>;
+  chambers: Record<string, number>;
+  parties: Record<string, number>;
+  stages: Record<string, number>;
+  statuses: Record<string, number>;
+  committees: Record<string, number>;
+  sponsors: Record<string, number>;
+  carriers: Record<string, number>;
+  subjects: Record<string, number>;
+  flags: {
+    westernMt: number;
+    musUm: number;
+    hasText: number;
+    introduced: number;
+    fiscalNote: number;
+    legalNote: number;
+    enrolled: number;
+    starred: number;
+  };
+}
+
+export interface FilterOptionsResponse {
+  billTypes: Array<{ code: string; label: string; count: number }>;
+  chambers: Array<{ code: string; label: string; count: number }>;
+  parties: Array<{ code: string; label: string; count: number }>;
+  stages: Array<{ stage: string; count: number }>;
+  statuses: Array<{ name: string; count: number }>;
+  committees: Array<{ id: number; name: string; chamber: string | null; count: number }>;
+  sponsors: Array<{
+    id: number;
+    name: string;
+    party: string | null;
+    chamber: string | null;
+    district: string | null;
+    count: number;
+  }>;
+  carriers: Array<{
+    id: number;
+    name: string;
+    party: string | null;
+    chamber: string | null;
+    district: string | null;
+    count: number;
+  }>;
+  subjects: Array<{ code: string; description: string; count: number }>;
 }
 
 export interface BillsResponse {
@@ -143,6 +214,7 @@ export interface BillsResponse {
   total: number;
   page: number;
   pageSize: number;
+  facets?: BillFacets;
 }
 
 export interface CategorySummary {

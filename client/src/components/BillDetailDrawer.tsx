@@ -13,10 +13,13 @@ import {
   X,
 } from 'lucide-react';
 import type { BillDetail, CategorySummary } from '../../../shared/types.js';
+import { parseSearchQuery } from '../../../shared/searchQuery.js';
 import { IS_STATIC_MODE, fetchBillDetail, fetchBillTextNow, patchBillOverride } from '../api.js';
+import { HighlightText } from './HighlightText.js';
 
 interface BillDetailDrawerProps {
   billId: number | null;
+  initialSearchQuery?: string;
   allCategories: CategorySummary[];
   onClose: () => void;
   onSelectSubject: (code: string) => void;
@@ -25,6 +28,7 @@ interface BillDetailDrawerProps {
 
 export function BillDetailDrawer({
   billId,
+  initialSearchQuery = '',
   allCategories,
   onClose,
   onSelectSubject,
@@ -40,6 +44,7 @@ export function BillDetailDrawer({
   const [savedNotice, setSavedNotice] = useState(false);
   const [fetchingText, setFetchingText] = useState(false);
   const [textQuery, setTextQuery] = useState('');
+  const [filterLinesOnly, setFilterLinesOnly] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
 
   // Sync native <dialog> modal open/close state + Safari closedby fallback
@@ -104,7 +109,8 @@ export function BillDetailDrawer({
     setLoading(true);
     setError(null);
     setSavedNotice(false);
-    setTextQuery('');
+    setTextQuery(initialSearchQuery);
+    setFilterLinesOnly(false);
     setCopiedText(false);
     fetchBillDetail(billId, controller.signal)
       .then((d) => {
@@ -125,7 +131,7 @@ export function BillDetailDrawer({
     return () => {
       controller.abort();
     };
-  }, [billId]);
+  }, [billId, initialSearchQuery]);
 
   async function applyOverride(patch: {
     starred?: boolean;
@@ -398,24 +404,47 @@ export function BillDetailDrawer({
 
               {detail.textContent ? (
                 <div className="mt-3 space-y-2">
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type="search"
-                      value={textQuery}
-                      onChange={(e) => setTextQuery(e.target.value)}
-                      placeholder="Filter lines inside this bill text (e.g. 85-2, Flathead, exempt)..."
-                      aria-label="Find in bill text"
-                      className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:outline-none"
-                    />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative flex-1 min-w-[200px]">
+                      <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="search"
+                        value={textQuery}
+                        onChange={(e) => setTextQuery(e.target.value)}
+                        placeholder="Highlight or filter inside bill text (e.g. 85-2, Flathead)..."
+                        aria-label="Find in bill text"
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                    {textQuery.trim() && (
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                        <input
+                          type="checkbox"
+                          checked={filterLinesOnly}
+                          onChange={(e) => setFilterLinesOnly(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600"
+                        />
+                        Matching lines only
+                      </label>
+                    )}
                   </div>
                   <pre className="max-h-96 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-slate-800">
-                    {textQuery.trim()
-                      ? detail.textContent
-                          .split('\n')
-                          .filter((line) => line.toLowerCase().includes(textQuery.trim().toLowerCase()))
-                          .join('\n') || `No lines matching "${textQuery.trim()}"`
-                      : detail.textContent}
+                    {(() => {
+                      const q = textQuery.trim();
+                      if (!q) return detail.textContent;
+                      const parsed = parseSearchQuery(q);
+                      const terms = parsed.includeTerms.length > 0 ? parsed.includeTerms : [q.toLowerCase()];
+                      const bodyText = filterLinesOnly
+                        ? detail.textContent
+                            .split('\n')
+                            .filter((line) => {
+                              const lower = line.toLowerCase();
+                              return terms.some((t) => lower.includes(t));
+                            })
+                            .join('\n') || `No lines matching "${q}"`
+                        : detail.textContent;
+                      return <HighlightText text={bodyText} query={q} />;
+                    })()}
                   </pre>
                 </div>
               ) : detail.hasText && !IS_STATIC_MODE ? (

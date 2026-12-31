@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import express, { type Express, type Request } from 'express';
-import type { BillFilters, BillOverridePatch, CategoryTier } from '../shared/types.js';
+import type { BillFilters, BillOverridePatch, CategoryTier, SearchScope } from '../shared/types.js';
 import { loadCategoriesConfig } from './configLoader.js';
 import { MtLegClient } from './mtlegClient.js';
 import { SyncAlreadyRunningError, SyncManager, runRecategorize } from './syncService.js';
@@ -10,6 +10,7 @@ import {
   getBillDetail,
   getCategories,
   getChanges,
+  getFilterOptions,
   getOverview,
   getSubjects,
   queryBills,
@@ -43,14 +44,25 @@ function getQueryBool(req: Request, key: string): boolean | undefined {
   return undefined;
 }
 
+function getQueryList(req: Request, key: string, sep = ','): string[] | undefined {
+  const raw = getQueryString(req, key);
+  if (!raw) return undefined;
+  const arr = raw
+    .split(sep)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return arr.length > 0 ? arr : undefined;
+}
+
+function getQueryIntList(req: Request, key: string): number[] | undefined {
+  const raw = getQueryList(req, key, ',');
+  if (!raw) return undefined;
+  const nums = raw.map((s) => Number(s)).filter((n) => Number.isInteger(n) && n > 0);
+  return nums.length > 0 ? nums : undefined;
+}
+
 function parseBillFilters(req: Request): BillFilters {
-  const subjectsRaw = getQueryString(req, 'subjects');
-  const subjects = subjectsRaw
-    ? subjectsRaw
-        .split(',')
-        .map((s) => s.trim().toUpperCase())
-        .filter(Boolean)
-    : undefined;
+  const subjects = getQueryList(req, 'subjects', ',')?.map((s) => s.toUpperCase());
 
   const tierRaw = getQueryString(req, 'tier');
   const tier =
@@ -60,6 +72,15 @@ function parseBillFilters(req: Request): BillFilters {
 
   const subjectModeRaw = getQueryString(req, 'subjectMode');
   const subjectMode = subjectModeRaw === 'all' ? 'all' : 'any';
+
+  const searchScopeRaw = getQueryString(req, 'searchScope');
+  const searchScope: SearchScope | undefined =
+    searchScopeRaw === 'all' ||
+    searchScopeRaw === 'meta' ||
+    searchScopeRaw === 'text' ||
+    searchScopeRaw === 'sponsor'
+      ? searchScopeRaw
+      : undefined;
 
   const sortByRaw = getQueryString(req, 'sortBy');
   const sortBy =
@@ -86,13 +107,28 @@ function parseBillFilters(req: Request): BillFilters {
     musUmOnly: getQueryBool(req, 'musUmOnly'),
     hasTextOnly: getQueryBool(req, 'hasTextOnly'),
     introducedOnly: getQueryBool(req, 'introducedOnly'),
+    fiscalNoteOnly: getQueryBool(req, 'fiscalNoteOnly'),
+    legalNoteOnly: getQueryBool(req, 'legalNoteOnly'),
+    enrolledOnly: getQueryBool(req, 'enrolledOnly'),
     stage: getQueryString(req, 'stage'),
+    stages: getQueryList(req, 'stages', '|'),
+    statuses: getQueryList(req, 'statuses', '|'),
+    statusDateFrom: getQueryString(req, 'statusDateFrom'),
+    statusDateTo: getQueryString(req, 'statusDateTo'),
     billType: getQueryString(req, 'billType'),
+    billTypes: getQueryList(req, 'billTypes', ',')?.map((s) => s.toUpperCase()),
     party: getQueryString(req, 'party'),
+    parties: getQueryList(req, 'parties', ',')?.map((s) => s.toUpperCase()),
     chamber: getQueryString(req, 'chamber'),
+    chambers: getQueryList(req, 'chambers', ',')?.map((s) => s.toUpperCase()),
+    committeeIds: getQueryIntList(req, 'committeeIds'),
+    sponsorIds: getQueryIntList(req, 'sponsorIds'),
+    carrierIds: getQueryIntList(req, 'carrierIds'),
     starredOnly: getQueryBool(req, 'starredOnly'),
     changedWindow: getQueryString(req, 'changedWindow'),
     q: getQueryString(req, 'q'),
+    searchScope,
+    includeFacets: getQueryBool(req, 'includeFacets'),
     sortBy,
     sortDir,
     page: Number.isInteger(pageNum) && pageNum > 0 ? pageNum : 1,
@@ -118,6 +154,10 @@ export function createApp(deps: AppDeps): Express {
 
   app.get('/api/subjects', (_req, res) => {
     res.json(getSubjects(deps.db));
+  });
+
+  app.get('/api/filter-options', (_req, res) => {
+    res.json(getFilterOptions(deps.db));
   });
 
   app.get('/api/bills', (req, res) => {

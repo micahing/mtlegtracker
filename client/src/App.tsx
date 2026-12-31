@@ -9,6 +9,11 @@ import {
 } from 'lucide-react';
 import type { OverviewResponse, SyncStatusResponse } from '../../shared/types.js';
 import {
+  parseViewStateFromSearchParams,
+  serializeViewStateToSearchParams,
+  type UrlViewState,
+} from '../../shared/filterUrl.js';
+import {
   IS_STATIC_MODE,
   buildExportUrl,
   fetchOverview,
@@ -22,6 +27,7 @@ import { OfficialTopicsTab } from './components/OfficialTopicsTab.js';
 import { BillTableView } from './components/BillTableView.js';
 import { ChangesTab } from './components/ChangesTab.js';
 import { BillDetailDrawer } from './components/BillDetailDrawer.js';
+import { GlobalQuickSearch } from './components/GlobalQuickSearch.js';
 
 export type ActiveTab = 'overview' | 'collections' | 'topics' | 'all' | 'changes';
 
@@ -38,7 +44,16 @@ function formatTimestamp(iso: string | null | undefined): string {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
+  const [initialUrlState, setInitialUrlState] = useState<UrlViewState | null>(() =>
+    typeof window !== 'undefined' ? parseViewStateFromSearchParams(window.location.search) : null,
+  );
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    if (initialUrlState?.tab) {
+      if (IS_STATIC_MODE && initialUrlState.tab === 'changes') return 'overview';
+      return initialUrlState.tab;
+    }
+    return 'overview';
+  });
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncStatus, setSyncStatus] = useState<SyncStatusResponse | null>(null);
@@ -46,13 +61,42 @@ export default function App() {
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
 
-  const [selectedCollection, setSelectedCollection] = useState<string>('western-mt-water');
+  const [selectedCollection, setSelectedCollection] = useState<string>(
+    initialUrlState?.collection || 'western-mt-water',
+  );
   const [collectionWesternOnly, setCollectionWesternOnly] = useState<boolean>(false);
   const [collectionHasTextOnly, setCollectionHasTextOnly] = useState<boolean>(false);
-  const [selectedSubjects, setSelectedSubjects] = useState<string[]>([]);
+  const [selectedSubjects, setSelectedSubjects] = useState<string[]>(
+    initialUrlState?.tab === 'topics' && initialUrlState.subjects ? initialUrlState.subjects : [],
+  );
   const [allStageFilter, setAllStageFilter] = useState<string>('');
   const [allHasTextOnly, setAllHasTextOnly] = useState<boolean>(false);
+  const [allQuery, setAllQuery] = useState<string>('');
+  const [allQuerySeq, setAllQuerySeq] = useState<number>(0);
   const [openBillId, setOpenBillId] = useState<number | null>(null);
+  const [openBillSearchQuery, setOpenBillSearchQuery] = useState<string>('');
+
+  function navigateTab(next: ActiveTab) {
+    setInitialUrlState(null);
+    setActiveTab(next);
+  }
+
+  function openBillWithQuery(id: number, q?: string) {
+    setOpenBillId(id);
+    setOpenBillSearchQuery(q ?? '');
+  }
+
+  // Keep URL clean when switching to non-table tabs (overview / changes)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (activeTab === 'overview' || activeTab === 'changes') {
+      const qs = serializeViewStateToSearchParams({ tab: activeTab }).toString();
+      const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}`;
+      if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+        window.history.replaceState(null, '', nextUrl);
+      }
+    }
+  }, [activeTab]);
 
   const loadOverview = useCallback(async () => {
     try {
@@ -148,7 +192,7 @@ export default function App() {
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-base font-bold tracking-tight text-slate-900">MT Leg Tracker</h1>
+                <h1 className="text-base font-bold tracking-tight text-slate-900">Montana Legislation Tracker</h1>
                 <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
                   {overview?.session
                     ? `${overview.session.legislatureOrdinal}th Legislature · 2027`
@@ -161,7 +205,20 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="order-3 w-full md:order-2 md:flex-1 md:px-2 lg:max-w-md">
+            <GlobalQuickSearch
+              onOpenBill={(id, q) => openBillWithQuery(id, q)}
+              onSubmitSearch={(q) => {
+                setAllQuery(q);
+                setAllQuerySeq((s) => s + 1);
+                setAllStageFilter('');
+                setAllHasTextOnly(false);
+                navigateTab('all');
+              }}
+            />
+          </div>
+
+          <div className="order-2 flex flex-wrap items-center gap-2 md:order-3">
             {IS_STATIC_MODE ? (
               <>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-medium text-sky-800">
@@ -218,7 +275,7 @@ export default function App() {
                 key={item.id}
                 type="button"
                 aria-current={active ? 'page' : undefined}
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => navigateTab(item.id)}
                 className={`relative shrink-0 px-3.5 py-2.5 text-sm font-medium transition ${
                   active
                     ? 'text-sky-700 after:absolute after:inset-x-0 after:bottom-0 after:border-b-[3px] after:border-sky-600'
@@ -276,19 +333,19 @@ export default function App() {
               setSelectedCollection(catId);
               setCollectionWesternOnly(Boolean(options?.westernMtOnly));
               setCollectionHasTextOnly(Boolean(options?.hasTextOnly));
-              setActiveTab('collections');
+              navigateTab('collections');
             }}
             onSelectSubject={(code) => {
               setSelectedSubjects([code]);
-              setActiveTab('topics');
+              navigateTab('topics');
             }}
             onOpenAllBills={(stage, hasTextOnly = false) => {
               setAllStageFilter(stage ?? '');
               setAllHasTextOnly(hasTextOnly);
-              setActiveTab('all');
+              navigateTab('all');
             }}
-            onOpenChanges={() => setActiveTab('changes')}
-            onOpenBill={(id) => setOpenBillId(id)}
+            onOpenChanges={() => navigateTab('changes')}
+            onOpenBill={(id) => openBillWithQuery(id)}
           />
         )}
 
@@ -298,6 +355,7 @@ export default function App() {
             selectedCategoryId={selectedCollection}
             initialWesternMtOnly={collectionWesternOnly}
             initialHasTextOnly={collectionHasTextOnly}
+            initialUrlState={initialUrlState}
             availableStages={availableStages}
             dataVersion={dataVersion}
             onSelectCategory={(id) => {
@@ -305,7 +363,7 @@ export default function App() {
               setCollectionWesternOnly(false);
               setCollectionHasTextOnly(false);
             }}
-            onOpenBill={(id) => setOpenBillId(id)}
+            onOpenBill={(id, q) => openBillWithQuery(id, q)}
             onDataMutated={() => setDataVersion((v) => v + 1)}
           />
         )}
@@ -313,23 +371,28 @@ export default function App() {
         {activeTab === 'topics' && (
           <OfficialTopicsTab
             selectedSubjects={selectedSubjects}
+            initialUrlState={initialUrlState}
             availableStages={availableStages}
             dataVersion={dataVersion}
             onChangeSelectedSubjects={setSelectedSubjects}
-            onOpenBill={(id) => setOpenBillId(id)}
+            onOpenBill={(id, q) => openBillWithQuery(id, q)}
             onDataMutated={() => setDataVersion((v) => v + 1)}
           />
         )}
 
         {activeTab === 'all' && (
           <BillTableView
+            viewTab="all"
             title="All 2027 Session Legislation"
             subtitle="Complete copy of all bills and LC drafts pulled from api-public.legmt.gov."
             initialStage={allStageFilter}
             initialHasTextOnly={allHasTextOnly}
+            initialQuery={allQuery}
+            initialQuerySeq={allQuerySeq}
+            initialUrlState={initialUrlState}
             availableStages={availableStages}
             dataVersion={dataVersion}
-            onOpenBill={(id) => setOpenBillId(id)}
+            onOpenBill={(id, q) => openBillWithQuery(id, q)}
             onDataMutated={() => setDataVersion((v) => v + 1)}
           />
         )}
@@ -338,18 +401,19 @@ export default function App() {
           <ChangesTab
             categories={categories}
             dataVersion={dataVersion}
-            onOpenBill={(id) => setOpenBillId(id)}
+            onOpenBill={(id) => openBillWithQuery(id)}
           />
         )}
       </main>
 
       <BillDetailDrawer
         billId={openBillId}
+        initialSearchQuery={openBillSearchQuery}
         allCategories={categories}
         onClose={() => setOpenBillId(null)}
         onSelectSubject={(code) => {
           setSelectedSubjects([code]);
-          setActiveTab('topics');
+          navigateTab('topics');
         }}
         onUpdated={() => setDataVersion((v) => v + 1)}
       />

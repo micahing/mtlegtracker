@@ -12,11 +12,18 @@ import type {
   ChangeItem,
   ChangesResponse,
   ChangeType,
+  FilterOptionsResponse,
   OverviewResponse,
   SubjectRef,
   SubjectSummary,
   SyncRunRecord,
 } from '../shared/types.js';
+import {
+  BILL_TYPE_LABELS,
+  BILL_TYPE_ORDER,
+  filterAndFacetBills,
+  type CompactStatusTuple,
+} from '../shared/billFilterEngine.js';
 import { loadCategoriesConfig } from './configLoader.js';
 import { withTransaction } from './db.js';
 import { recategorizeSingleBill } from './syncService.js';
@@ -29,10 +36,6 @@ function safeJsonArray<T = string>(raw: unknown): T[] {
   } catch {
     return [];
   }
-}
-
-function escapeLike(input: string): string {
-  return input.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
 }
 
 function mapSyncRunRow(row: Record<string, unknown> | undefined): SyncRunRecord | null {
@@ -145,6 +148,192 @@ export function getSubjects(db: DatabaseSync): SubjectSummary[] {
     musUmSignal: Number(r.mus_um_count ?? 0),
     starred: Number(r.starred_count ?? 0),
   }));
+}
+
+export function getFilterOptions(db: DatabaseSync): FilterOptionsResponse {
+  const billTypeRows = db
+    .prepare(
+      `SELECT
+         CASE WHEN is_introduced = 1 AND bill_type_code IS NOT NULL THEN UPPER(bill_type_code) ELSE 'DRAFT' END as code,
+         COUNT(*) as count
+       FROM bills
+       GROUP BY code`,
+    )
+    .all() as Array<{ code: string; count: number }>;
+  const btMap = new Map(billTypeRows.map((r) => [r.code, Number(r.count)]));
+  const extraBt = [...btMap.keys()].filter((k) => !BILL_TYPE_ORDER.includes(k)).sort();
+  const billTypes = [...BILL_TYPE_ORDER, ...extraBt]
+    .filter((code) => (btMap.get(code) ?? 0) > 0 || BILL_TYPE_ORDER.includes(code))
+    .map((code) => ({
+      code,
+      label: BILL_TYPE_LABELS[code] ?? code,
+      count: btMap.get(code) ?? 0,
+    }));
+
+  const chamberRows = db
+    .prepare(
+      `SELECT UPPER(l.chamber) as code, COUNT(*) as count
+       FROM bills b
+       JOIN legislators l
+         ON l.id = COALESCE(b.sponsor_id, CASE WHEN b.requester_type = 'LEGISLATOR' THEN b.requester_id ELSE NULL END)
+       WHERE l.chamber IS NOT NULL
+       GROUP BY UPPER(l.chamber)
+       ORDER BY code ASC`,
+    )
+    .all() as Array<{ code: string; count: number }>;
+  const chambers = chamberRows.map((r) => ({
+    code: r.code,
+    label: r.code === 'HOUSE' ? 'House' : r.code === 'SENATE' ? 'Senate' : r.code,
+    count: Number(r.count),
+  }));
+
+  const partyRows = db
+    .prepare(
+      `SELECT UPPER(l.party_code) as code, COALESCE(MAX(l.party_name), UPPER(l.party_code)) as label, COUNT(*) as count
+       FROM bills b
+       JOIN legislators l
+         ON l.id = COALESCE(b.sponsor_id, CASE WHEN b.requester_type = 'LEGISLATOR' THEN b.requester_id ELSE NULL END)
+       WHERE l.party_code IS NOT NULL
+       GROUP BY UPPER(l.party_code)
+       ORDER BY count DESC, code ASC`,
+    )
+    .all() as Array<{ code: string; label: string; count: number }>;
+  const parties = partyRows.map((r) => ({
+    code: r.code,
+    label: r.code === 'R' ? 'Republican (R)' : r.code === 'D' ? 'Democrat (D)' : `${r.label} (${r.code})`,
+    count: Number(r.count),
+  }));
+
+  const stageRows = db
+    .prepare(
+      `SELECT COALESCE(latest_progress_category, 'Unassigned') as stage, COUNT(*) as count
+       FROM bills
+       GROUP BY stage
+       ORDER BY count DESC, stage ASC`,
+    )
+    .all() as Array<{ stage: string; count: number }>;
+  const stages = stageRows.map((r) => ({ stage: String(r.stage), count: Number(r.count) }));
+
+  const statusRows = db
+    .prepare(
+      `SELECT status_name as name, COUNT(DISTINCT bill_id) as count
+       FROM bill_statuses
+       WHERE status_name IS NOT NULL AND TRIM(status_name) != ''
+       GROUP BY status_name
+       ORDER BY count DESC, status_name ASC`,
+    )
+    .all() as Array<{ name: string; count: number }>;
+  const statuses = statusRows.map((r) => ({ name: String(r.name), count: Number(r.count) }));
+
+  const committeeRows = db
+    .prepare(
+      `SELECT
+         c.id,
+         c.name,
+         c.chamber,
+         (
+           SELECT COUNT(DISTINCT bill_id) FROM (
+             SELECT id as bill_id FROM bills WHERE latest_committee_id = c.id
+             UNION
+             SELECT bill_id FROM bill_statuses WHERE standing_committee_id = c.id
+           )
+         ) as count
+       FROM committees c
+       ORDER BY count DESC, c.name ASC`,
+    )
+    .all() as Array<{ id: number; name: string; chamber: string | null; count: number }>;
+  const committees = committeeRows.map((r) => ({
+    id: Number(r.id),
+    name: String(r.name),
+    chamber: r.chamber ? String(r.chamber) : null,
+    count: Number(r.count ?? 0),
+  }));
+
+  const sponsorRows = db
+    .prepare(
+      `SELECT
+         l.id,
+         l.display_name as name,
+         l.party_code as party,
+         l.chamber,
+         l.district_chamber,
+         l.district_number,
+         COUNT(b.id) as count
+       FROM legislators l
+       LEFT JOIN bills b
+         ON l.id = COALESCE(b.sponsor_id, CASE WHEN b.requester_type = 'LEGISLATOR' THEN b.requester_id ELSE NULL END)
+       GROUP BY l.id
+       ORDER BY count DESC, l.last_name ASC, l.first_name ASC`,
+    )
+    .all() as Array<{
+    id: number;
+    name: string;
+    party: string | null;
+    chamber: string | null;
+    district_chamber: string | null;
+    district_number: number | null;
+    count: number;
+  }>;
+  const sponsors = sponsorRows.map((r) => ({
+    id: Number(r.id),
+    name: String(r.name),
+    party: r.party ? String(r.party) : null,
+    chamber: r.chamber ? String(r.chamber) : null,
+    district: formatDistrictLabel(r.district_chamber, r.district_number),
+    count: Number(r.count ?? 0),
+  }));
+
+  const carrierRows = db
+    .prepare(
+      `SELECT
+         l.id,
+         l.display_name as name,
+         l.party_code as party,
+         l.chamber,
+         l.district_chamber,
+         l.district_number,
+         COUNT(b.id) as count
+       FROM legislators l
+       LEFT JOIN bills b ON b.carrier_id = l.id
+       GROUP BY l.id
+       HAVING count > 0
+       ORDER BY count DESC, l.last_name ASC, l.first_name ASC`,
+    )
+    .all() as Array<{
+    id: number;
+    name: string;
+    party: string | null;
+    chamber: string | null;
+    district_chamber: string | null;
+    district_number: number | null;
+    count: number;
+  }>;
+  const carriers = carrierRows.map((r) => ({
+    id: Number(r.id),
+    name: String(r.name),
+    party: r.party ? String(r.party) : null,
+    chamber: r.chamber ? String(r.chamber) : null,
+    district: formatDistrictLabel(r.district_chamber, r.district_number),
+    count: Number(r.count ?? 0),
+  }));
+
+  const subjects = getSubjects(db).map((s) => ({
+    code: s.code,
+    description: s.description,
+    count: s.total,
+  }));
+
+  return {
+    billTypes,
+    chambers,
+    parties,
+    stages,
+    statuses,
+    committees,
+    sponsors,
+    carriers,
+    subjects,
+  };
 }
 
 export function getChanges(
@@ -458,10 +647,13 @@ function hydrateBillRows(
       fiscalNote: Boolean(r.fiscal_note),
       legalNote: Boolean(r.legal_note),
       enrolled: Boolean(r.enrolled),
+      latestStatusCode: r.latest_status_code ? String(r.latest_status_code) : null,
       latestStatusName: r.latest_status_name ? String(r.latest_status_name) : null,
       latestStatusDate: r.latest_status_date ? String(r.latest_status_date) : null,
       latestProgressCategory: r.latest_progress_category ? String(r.latest_progress_category) : null,
+      latestCommitteeId: r.latest_committee_id != null ? Number(r.latest_committee_id) : null,
       latestCommitteeName: r.committee_name ? String(r.committee_name) : null,
+      sponsorId: r.effective_sponsor_id != null ? Number(r.effective_sponsor_id) : null,
       sponsorName: r.sponsor_name ? String(r.sponsor_name) : null,
       sponsorParty: r.sponsor_party ? String(r.sponsor_party) : null,
       sponsorChamber: r.sponsor_chamber ? String(r.sponsor_chamber) : null,
@@ -469,6 +661,8 @@ function hydrateBillRows(
         r.sponsor_district_chamber ? String(r.sponsor_district_chamber) : null,
         r.sponsor_district_number != null ? Number(r.sponsor_district_number) : null,
       ),
+      carrierId: r.carrier_id != null ? Number(r.carrier_id) : null,
+      carrierName: r.carrier_name ? String(r.carrier_name) : null,
       isWesternMtSignal: Boolean(r.is_western_mt_signal),
       westernMtReasons: safeJsonArray<string>(r.western_mt_reasons_json),
       isMusUmSignal: Boolean(r.is_mus_um_signal),
@@ -494,84 +688,9 @@ export function queryBills(
   filters: BillFilters = {},
   config: CategoriesConfig = loadCategoriesConfig(),
 ): BillsResponse {
-  const joins: string[] = [
-    `LEFT JOIN legislators l ON l.id = COALESCE(b.sponsor_id, CASE WHEN b.requester_type = 'LEGISLATOR' THEN b.requester_id ELSE NULL END)`,
-    `LEFT JOIN committees cm ON cm.id = b.latest_committee_id`,
-    `LEFT JOIN bill_overrides ov ON ov.bill_id = b.id`,
-    `LEFT JOIN bill_texts bt ON bt.bill_id = b.id`,
-  ];
   const conditions: string[] = [];
   const params: SQLInputValue[] = [];
 
-  let selectMatched = ', NULL as matched_tier, NULL as matched_score';
-  if (filters.category) {
-    joins.unshift('INNER JOIN bill_categories bc_filter ON bc_filter.bill_id = b.id AND bc_filter.category_id = ?');
-    params.push(filters.category);
-    selectMatched = ', bc_filter.tier as matched_tier, bc_filter.score as matched_score';
-    if (filters.tier) {
-      conditions.push('bc_filter.tier = ?');
-      params.push(filters.tier);
-    }
-  } else if (filters.tier) {
-    conditions.push('EXISTS (SELECT 1 FROM bill_categories bc_t WHERE bc_t.bill_id = b.id AND bc_t.tier = ?)');
-    params.push(filters.tier);
-  }
-
-  if (filters.subjects && filters.subjects.length > 0) {
-    const cleanCodes = filters.subjects.map((s) => s.trim().toUpperCase()).filter(Boolean);
-    if (cleanCodes.length > 0) {
-      if (filters.subjectMode === 'all') {
-        for (const code of cleanCodes) {
-          conditions.push('EXISTS (SELECT 1 FROM bill_subjects bs WHERE bs.bill_id = b.id AND bs.code = ?)');
-          params.push(code);
-        }
-      } else {
-        const ph = cleanCodes.map(() => '?').join(',');
-        conditions.push(`EXISTS (SELECT 1 FROM bill_subjects bs WHERE bs.bill_id = b.id AND bs.code IN (${ph}))`);
-        params.push(...cleanCodes);
-      }
-    }
-  }
-
-  if (filters.westernMtOnly) {
-    conditions.push('b.is_western_mt_signal = 1');
-  }
-  if (filters.musUmOnly) {
-    conditions.push('b.is_mus_um_signal = 1');
-  }
-  if (filters.hasTextOnly) {
-    conditions.push('b.has_text = 1');
-  }
-  if (filters.introducedOnly) {
-    conditions.push('b.is_introduced = 1');
-  }
-  if (filters.stage) {
-    if (filters.stage === 'Unassigned') {
-      conditions.push('b.latest_progress_category IS NULL');
-    } else {
-      conditions.push('b.latest_progress_category = ?');
-      params.push(filters.stage);
-    }
-  }
-  if (filters.billType) {
-    if (filters.billType === 'DRAFT') {
-      conditions.push('b.is_introduced = 0');
-    } else {
-      conditions.push('b.bill_type_code = ?');
-      params.push(filters.billType.toUpperCase());
-    }
-  }
-  if (filters.party) {
-    conditions.push('l.party_code = ?');
-    params.push(filters.party.toUpperCase());
-  }
-  if (filters.chamber) {
-    conditions.push('l.chamber = ?');
-    params.push(filters.chamber.toUpperCase());
-  }
-  if (filters.starredOnly) {
-    conditions.push('COALESCE(ov.starred, 0) = 1');
-  }
   if (filters.changedWindow) {
     if (filters.changedWindow === '24h') {
       conditions.push('EXISTS (SELECT 1 FROM bill_changes ch WHERE ch.bill_id = b.id AND ch.detected_at >= ?)');
@@ -588,89 +707,107 @@ export function queryBills(
     }
   }
 
-  if (filters.q && filters.q.trim().length > 0) {
-    const pattern = `%${escapeLike(filters.q.trim())}%`;
-    conditions.push(
-      `(b.display_number LIKE ? ESCAPE '\\'
-        OR b.draft_number LIKE ? ESCAPE '\\'
-        OR b.short_title LIKE ? ESCAPE '\\'
-        OR COALESCE(b.description, '') LIKE ? ESCAPE '\\'
-        OR COALESCE(l.display_name, '') LIKE ? ESCAPE '\\'
-        OR COALESCE(bt.text_content, '') LIKE ? ESCAPE '\\'
-        OR EXISTS (
-          SELECT 1 FROM bill_subjects bsq
-          WHERE bsq.bill_id = b.id
-            AND (bsq.code LIKE ? ESCAPE '\\' OR bsq.description LIKE ? ESCAPE '\\')
-        ))`,
-    );
-    params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern);
+  let catJoin = '';
+  let selectMatched = ', NULL as matched_tier, NULL as matched_score';
+  if (filters.category) {
+    catJoin = 'INNER JOIN bill_categories bc_filter ON bc_filter.bill_id = b.id AND bc_filter.category_id = ?';
+    params.unshift(filters.category);
+    selectMatched = ', bc_filter.tier as matched_tier, bc_filter.score as matched_score';
+    if (filters.tier) {
+      conditions.push('bc_filter.tier = ?');
+      params.push(filters.tier);
+    }
   }
 
   const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-  const joinSql = joins.join('\n');
-
-  const countRow = db
-    .prepare(`SELECT COUNT(*) as c FROM bills b ${joinSql} ${whereSql}`)
-    .get(...params) as { c: number };
-  const total = Number(countRow.c);
-
-  const dir = filters.sortDir === 'asc' ? 'ASC' : 'DESC';
-  let orderSql = '';
-  const sortBy = filters.sortBy ?? (filters.category ? 'score' : 'number');
-  const numericTieBreak = `b.is_introduced DESC, b.bill_type_code ASC, b.bill_number ASC, b.draft_number ASC, b.id ASC`;
-  switch (sortBy) {
-    case 'score':
-      orderSql = filters.category
-        ? `bc_filter.score ${dir}, b.is_western_mt_signal DESC, ${numericTieBreak}`
-        : `b.is_western_mt_signal ${dir}, ${numericTieBreak}`;
-      break;
-    case 'title':
-      orderSql = `b.short_title COLLATE NOCASE ${dir}, b.id ASC`;
-      break;
-    case 'stage':
-      orderSql = `COALESCE(b.latest_progress_category, '') ${dir}, ${numericTieBreak}`;
-      break;
-    case 'updated':
-      orderSql = `COALESCE(b.latest_status_date, b.draft_date, b.updated_at) ${dir}, b.id DESC`;
-      break;
-    case 'number':
-    default:
-      orderSql = `b.is_introduced DESC, b.bill_type_code ${dir}, b.bill_number ${dir}, b.draft_number ${dir}, b.id ASC`;
-      break;
-  }
-
-  const page = Math.max(1, filters.page ?? 1);
-  const pageSize = Math.min(Math.max(1, filters.pageSize ?? 50), 10000);
-  const offset = (page - 1) * pageSize;
 
   const rows = db
     .prepare(
       `SELECT
          b.*,
+         COALESCE(b.sponsor_id, CASE WHEN b.requester_type = 'LEGISLATOR' THEN b.requester_id ELSE NULL END) as effective_sponsor_id,
          l.display_name as sponsor_name,
          l.party_code as sponsor_party,
          l.chamber as sponsor_chamber,
          l.district_chamber as sponsor_district_chamber,
          l.district_number as sponsor_district_number,
+         cl.display_name as carrier_name,
          cm.name as committee_name,
+         ls.status_code as latest_status_code,
          COALESCE(ov.starred, 0) as starred,
          COALESCE(ov.notes, '') as notes,
          CASE WHEN bt.bill_id IS NOT NULL THEN 1 ELSE 0 END as has_local_text
          ${selectMatched}
        FROM bills b
-       ${joinSql}
-       ${whereSql}
-       ORDER BY ${orderSql}
-       LIMIT ? OFFSET ?`,
+       ${catJoin}
+       LEFT JOIN legislators l ON l.id = COALESCE(b.sponsor_id, CASE WHEN b.requester_type = 'LEGISLATOR' THEN b.requester_id ELSE NULL END)
+       LEFT JOIN legislators cl ON cl.id = b.carrier_id
+       LEFT JOIN committees cm ON cm.id = b.latest_committee_id
+       LEFT JOIN bill_statuses ls ON ls.id = b.latest_status_id
+       LEFT JOIN bill_overrides ov ON ov.bill_id = b.id
+       LEFT JOIN bill_texts bt ON bt.bill_id = b.id
+       ${whereSql}`,
     )
-    .all(...params, pageSize, offset) as Array<Record<string, unknown>>;
+    .all(...params) as Array<Record<string, unknown>>;
 
-  return {
-    items: hydrateBillRows(db, rows, config),
-    total,
-    page,
-    pageSize,
-  };
+  const hydrated = hydrateBillRows(db, rows, config);
+
+  const needsStatusHistory = Boolean(
+    filters.includeFacets ||
+      (filters.statuses && filters.statuses.length > 0) ||
+      (filters.committeeIds && filters.committeeIds.length > 0) ||
+      filters.statusDateFrom ||
+      filters.statusDateTo,
+  );
+  let statusHistoryByBill: Map<number, CompactStatusTuple[]> | undefined;
+  if (needsStatusHistory && hydrated.length > 0) {
+    statusHistoryByBill = new Map();
+    const stRows = db
+      .prepare(
+        `SELECT bill_id, status_name, progress_category, standing_committee_id, SUBSTR(timestamp, 1, 10) as ymd
+         FROM bill_statuses`,
+      )
+      .all() as Array<{
+      bill_id: number;
+      status_name: string | null;
+      progress_category: string | null;
+      standing_committee_id: number | null;
+      ymd: string | null;
+    }>;
+    for (const s of stRows) {
+      let arr = statusHistoryByBill.get(s.bill_id);
+      if (!arr) {
+        arr = [];
+        statusHistoryByBill.set(s.bill_id, arr);
+      }
+      arr.push([
+        s.status_name ?? null,
+        s.progress_category ?? null,
+        s.standing_committee_id != null ? Number(s.standing_committee_id) : null,
+        s.ymd ?? null,
+      ]);
+    }
+  }
+
+  const scope = filters.searchScope ?? 'all';
+  const needsText = Boolean(
+    filters.q && filters.q.trim().length > 0 && (scope === 'all' || scope === 'text'),
+  );
+  let billTextByBill: Map<number, string> | undefined;
+  if (needsText && hydrated.length > 0) {
+    billTextByBill = new Map();
+    const textRows = db
+      .prepare('SELECT bill_id, text_content FROM bill_texts')
+      .all() as Array<{ bill_id: number; text_content: string }>;
+    for (const t of textRows) {
+      billTextByBill.set(Number(t.bill_id), String(t.text_content));
+    }
+  }
+
+  return filterAndFacetBills(hydrated, filters, {
+    statusHistoryByBill,
+    billTextByBill,
+  });
 }
 
 export function getBillDetail(
@@ -682,12 +819,15 @@ export function getBillDetail(
     .prepare(
       `SELECT
          b.*,
+         COALESCE(b.sponsor_id, CASE WHEN b.requester_type = 'LEGISLATOR' THEN b.requester_id ELSE NULL END) as effective_sponsor_id,
          l.display_name as sponsor_name,
          l.party_code as sponsor_party,
          l.chamber as sponsor_chamber,
          l.district_chamber as sponsor_district_chamber,
          l.district_number as sponsor_district_number,
+         cl.display_name as carrier_name,
          cm.name as committee_name,
+         ls.status_code as latest_status_code,
          COALESCE(ov.starred, 0) as starred,
          COALESCE(ov.notes, '') as notes,
          COALESCE(ov.include_categories_json, '[]') as include_categories_json,
@@ -700,7 +840,9 @@ export function getBillDetail(
        FROM bills b
        LEFT JOIN legislators l
          ON l.id = COALESCE(b.sponsor_id, CASE WHEN b.requester_type = 'LEGISLATOR' THEN b.requester_id ELSE NULL END)
+       LEFT JOIN legislators cl ON cl.id = b.carrier_id
        LEFT JOIN committees cm ON cm.id = b.latest_committee_id
+       LEFT JOIN bill_statuses ls ON ls.id = b.latest_status_id
        LEFT JOIN bill_overrides ov ON ov.bill_id = b.id
        LEFT JOIN bill_texts bt ON bt.bill_id = b.id
        WHERE b.id = ?`,

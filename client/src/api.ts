@@ -5,6 +5,7 @@ import type {
   BillsResponse,
   CategorySummary,
   ChangesResponse,
+  FilterOptionsResponse,
   OverviewResponse,
   SubjectSummary,
   SyncStatusResponse,
@@ -12,6 +13,7 @@ import type {
 import {
   loadStaticBillDetail,
   loadStaticCategories,
+  loadStaticFilterOptions,
   loadStaticOverview,
   loadStaticSubjects,
   queryStaticBills,
@@ -33,13 +35,34 @@ export function buildBillsQueryString(filters: BillFilters): string {
   if (filters.musUmOnly) params.set('musUmOnly', 'true');
   if (filters.hasTextOnly) params.set('hasTextOnly', 'true');
   if (filters.introducedOnly) params.set('introducedOnly', 'true');
+  if (filters.fiscalNoteOnly) params.set('fiscalNoteOnly', 'true');
+  if (filters.legalNoteOnly) params.set('legalNoteOnly', 'true');
+  if (filters.enrolledOnly) params.set('enrolledOnly', 'true');
   if (filters.stage) params.set('stage', filters.stage);
+  if (filters.stages && filters.stages.length > 0) params.set('stages', filters.stages.join('|'));
+  if (filters.statuses && filters.statuses.length > 0) params.set('statuses', filters.statuses.join('|'));
+  if (filters.statusDateFrom) params.set('statusDateFrom', filters.statusDateFrom);
+  if (filters.statusDateTo) params.set('statusDateTo', filters.statusDateTo);
   if (filters.billType) params.set('billType', filters.billType);
+  if (filters.billTypes && filters.billTypes.length > 0) params.set('billTypes', filters.billTypes.join(','));
   if (filters.party) params.set('party', filters.party);
+  if (filters.parties && filters.parties.length > 0) params.set('parties', filters.parties.join(','));
   if (filters.chamber) params.set('chamber', filters.chamber);
+  if (filters.chambers && filters.chambers.length > 0) params.set('chambers', filters.chambers.join(','));
+  if (filters.committeeIds && filters.committeeIds.length > 0) {
+    params.set('committeeIds', filters.committeeIds.join(','));
+  }
+  if (filters.sponsorIds && filters.sponsorIds.length > 0) {
+    params.set('sponsorIds', filters.sponsorIds.join(','));
+  }
+  if (filters.carrierIds && filters.carrierIds.length > 0) {
+    params.set('carrierIds', filters.carrierIds.join(','));
+  }
   if (filters.starredOnly) params.set('starredOnly', 'true');
   if (filters.changedWindow) params.set('changedWindow', filters.changedWindow);
   if (filters.q && filters.q.trim()) params.set('q', filters.q.trim());
+  if (filters.searchScope && filters.searchScope !== 'all') params.set('searchScope', filters.searchScope);
+  if (filters.includeFacets) params.set('includeFacets', 'true');
   if (filters.sortBy) params.set('sortBy', filters.sortBy);
   if (filters.sortDir) params.set('sortDir', filters.sortDir);
   if (filters.page && filters.page > 1) params.set('page', String(filters.page));
@@ -81,6 +104,11 @@ export function fetchCategories(): Promise<CategorySummary[]> {
 export function fetchSubjects(): Promise<SubjectSummary[]> {
   if (IS_STATIC_MODE) return loadStaticSubjects();
   return fetchJson('/api/subjects');
+}
+
+export function fetchFilterOptions(): Promise<FilterOptionsResponse> {
+  if (IS_STATIC_MODE) return loadStaticFilterOptions();
+  return fetchJson('/api/filter-options');
 }
 
 export function fetchBills(filters: BillFilters, signal?: AbortSignal): Promise<BillsResponse> {

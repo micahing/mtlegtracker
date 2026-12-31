@@ -8,6 +8,7 @@ import {
   getOverview,
   getCategories,
   getSubjects,
+  getFilterOptions,
   queryBills,
   getBillDetail,
   upsertBillOverride,
@@ -333,6 +334,71 @@ describe('queryService & exportService', () => {
 
     const csv = generateCsv(withText.items);
     expect(csv.split('\n')[0]).toContain('Has Drafted Text');
+    db.close();
+  });
+
+  it('supports granular multi-select filters, status date windows, smart search snippets, and disjunctive facets', async () => {
+    const db = await seedTestDb();
+    // Seed committee, carrier, fiscal/legal flags, historical status, and bill text
+    db.prepare(
+      `INSERT INTO committees (id, session_id, chamber, code, name) VALUES (501, 3, 'HOUSE', 'HNR', '(H) Natural Resources')`,
+    ).run();
+    db.prepare(
+      `UPDATE bills SET carrier_id = 44, fiscal_note = 1, legal_note = 1, latest_committee_id = 501, has_text = 1, text_file_name = 'HB0012_1.pdf' WHERE id = 1`,
+    ).run();
+    db.prepare(
+      `INSERT INTO bill_statuses (id, bill_id, timestamp, status_code, status_name, chamber, progress_category_id, progress_category, standing_committee_id, result)
+       VALUES (901, 1, '2026-12-15T10:00:00', '9', '(LC) Draft Ready for Delivery', 'HOUSE', 2, 'Drafting', NULL, NULL),
+              (902, 1, '2027-01-08T10:00:00', '10', '(H) Referred to Committee', 'HOUSE', 4, 'First Chamber Committee Process', 501, NULL)`,
+    ).run();
+    db.prepare(
+      `INSERT INTO bill_texts (bill_id, document_id, file_name, doc_date, pdf_path, text_content, page_count, extracted_at)
+       VALUES (1, 555, 'HB0012_1.pdf', '2026-12-15', '/tmp/HB0012_1.pdf', 'Section 1. Amending section 85-2-436 MCA for Clark Fork beneficial use.', 2, '2026-12-28')`,
+    ).run();
+
+    // Filter options catalog
+    const opts = getFilterOptions(db);
+    expect(opts.committees.some((c) => c.id === 501 && c.name === '(H) Natural Resources')).toBe(true);
+    expect(opts.sponsors.some((s) => s.id === 33 && s.name === 'Jane River')).toBe(true);
+    expect(opts.carriers.some((c) => c.id === 44 && c.name === 'John Plains')).toBe(true);
+    expect(opts.statuses.some((s) => s.name === '(H) Referred to Committee')).toBe(true);
+    expect(opts.billTypes.some((bt) => bt.code === 'HB' && bt.count === 1)).toBe(true);
+
+    // Normalized bill & LC quick search + bill-text snippet
+    expect(queryBills(db, { q: 'hb12' }, config).items.map((b) => b.id)).toEqual([1]);
+    expect(queryBills(db, { q: 'lc37' }, config).items.map((b) => b.id)).toEqual([1]);
+
+    const textRes = queryBills(db, { q: '"beneficial use" -taxation', searchScope: 'text' }, config);
+    expect(textRes.total).toBe(1);
+    expect(textRes.items[0].id).toBe(1);
+    expect(textRes.items[0].searchSnippet?.toLowerCase()).toContain('beneficial use');
+
+    // Granular filters: committee, sponsor, carrier, fiscalNoteOnly, legalNoteOnly
+    expect(queryBills(db, { committeeIds: [501] }, config).items.map((b) => b.id)).toEqual([1]);
+    expect(queryBills(db, { sponsorIds: [33], carrierIds: [44], fiscalNoteOnly: true, legalNoteOnly: true }, config).total).toBe(1);
+    expect(queryBills(db, { enrolledOnly: true }, config).total).toBe(0);
+
+    // Status without date range checks latest status; with date range checks historical status in range
+    expect(queryBills(db, { statuses: ['(LC) Draft Ready for Delivery'] }, config).total).toBe(0);
+    expect(
+      queryBills(
+        db,
+        {
+          statuses: ['(LC) Draft Ready for Delivery'],
+          statusDateFrom: '2026-12-01',
+          statusDateTo: '2026-12-31',
+        },
+        config,
+      ).items.map((b) => b.id),
+    ).toEqual([1]);
+
+    // Disjunctive facets: filtering by billTypes=['HB'] returns total=1, while facets.billTypes.DRAFT still shows 2
+    const faceted = queryBills(db, { billTypes: ['HB'], includeFacets: true }, config);
+    expect(faceted.total).toBe(1);
+    expect(faceted.facets).toBeDefined();
+    expect(faceted.facets!.billTypes.HB).toBe(1);
+    expect(faceted.facets!.billTypes.DRAFT).toBe(2);
+    expect(faceted.facets!.flags.fiscalNote).toBe(1);
     db.close();
   });
 });
